@@ -5,8 +5,9 @@ import type { ServicePageData } from '../data/services';
 import type { HeroStat, NavItem, WhyBenefit } from '../data/site';
 
 export type PublishStatus = 'draft' | 'published';
+export type ArticleStatus = 'draft' | 'published' | 'scheduled';
 export type AdminRole = 'super_admin' | 'editor';
-export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'archived';
+export type LeadStatus = 'new' | 'contacted' | 'qualified' | 'closed' | 'archived';
 
 export interface AdminUserRecord {
   uid: string;
@@ -32,12 +33,14 @@ export interface AdminInviteRecord {
 export interface CmsServiceRecord extends ServicePageData {
   sortOrder: number;
   status: PublishStatus;
+  icon?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
 }
 
 export interface CmsProjectRecord extends PortfolioProject {
   sortOrder: number;
+  liveUrl?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
 }
@@ -49,10 +52,53 @@ export interface CmsClientRecord extends ClientRecord {
   updatedAtMs?: number;
 }
 
-export interface CmsArticleRecord extends ArticleData {
+export interface CmsArticleRecord extends Omit<ArticleData, 'status'> {
+  status: ArticleStatus;
   sortOrder: number;
   featuredOnHome?: boolean;
+  tags?: string[];
+  scheduledPublishAt?: string;
   articleUpdatedAt?: string;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface TestimonialRecord {
+  id: string;
+  clientName: string;
+  designation: string;
+  company: string;
+  quote: string;
+  rating?: number;
+  clientLogo?: string;
+  featured: boolean;
+  visible: boolean;
+  sortOrder: number;
+  status: PublishStatus;
+  createdAtMs?: number;
+  updatedAtMs?: number;
+}
+
+export interface PageSectionRecord {
+  id: string;
+  type: string;
+  label: string;
+  enabled: boolean;
+  order: number;
+  content: Record<string, unknown>;
+}
+
+export interface PageRecord {
+  slug: string;
+  title: string;
+  description: string;
+  status: PublishStatus;
+  sections: PageSectionRecord[];
+  seoTitle: string;
+  seoDescription: string;
+  canonicalUrl?: string;
+  ogImage?: string;
+  updatedBy?: string;
   createdAtMs?: number;
   updatedAtMs?: number;
 }
@@ -67,6 +113,14 @@ export interface HomepageSectionVisibility {
   whyBrandYatra: boolean;
   insights: boolean;
   cta: boolean;
+  testimonials?: boolean;
+}
+
+export interface AnnouncementBarConfig {
+  enabled: boolean;
+  text: string;
+  ctaLabel?: string;
+  ctaHref?: string;
 }
 
 export interface ProcessStageConfig {
@@ -89,6 +143,7 @@ export interface GlobalSiteSettings {
     location: string;
   };
   socials: Record<string, string>;
+  announcementBar?: AnnouncementBarConfig;
 }
 
 export interface HomepageConfig {
@@ -243,6 +298,7 @@ export interface RouteSeoEntry {
   title: string;
   description: string;
   ogImage?: string;
+  canonicalUrl?: string;
 }
 
 export interface SeoConfig {
@@ -273,6 +329,45 @@ export interface SiteConfigBundle {
   legal: LegalBundleConfig;
 }
 
+export type SiteConfigKey = keyof SiteConfigBundle;
+
+export const SITE_CONFIG_KEYS: readonly SiteConfigKey[] = [
+  'global',
+  'homepage',
+  'about',
+  'process',
+  'navigation',
+  'seo',
+  'legal',
+] as const;
+
+export interface SiteConfigDocument<K extends SiteConfigKey = SiteConfigKey> {
+  docKey: K;
+  payload: SiteConfigBundle[K];
+  updatedBy?: string;
+  updatedAtMs?: number;
+}
+
+export interface SiteConfigDraftDocument<K extends SiteConfigKey = SiteConfigKey> {
+  docKey: K;
+  payload: SiteConfigBundle[K];
+  updatedBy: string;
+  updatedAtMs?: number;
+}
+
+export interface PageDraftDocument {
+  slug: string;
+  title: string;
+  description: string;
+  sections: PageSectionRecord[];
+  seoTitle: string;
+  seoDescription: string;
+  canonicalUrl?: string;
+  ogImage?: string;
+  updatedBy: string;
+  updatedAtMs?: number;
+}
+
 export interface LeadRecord {
   id: string;
   fullName: string;
@@ -296,9 +391,10 @@ export interface MediaAssetRecord {
   name: string;
   url: string;
   storagePath: string;
-  cloudinaryPublicId: string;
-  cloudinaryType: 'upload' | 'private' | 'authenticated';
-  visibility: 'published' | 'draft';
+  cloudinaryPublicId?: string;
+  cloudinaryType?: 'upload' | 'private' | 'authenticated';
+  resourceType?: 'image' | 'video' | 'raw' | 'auto';
+  visibility?: 'published' | 'draft';
   altText: string;
   contentType: string;
   sizeBytes: number;
@@ -309,4 +405,61 @@ export interface MediaAssetRecord {
   uploadedBy: string;
   createdAtMs: number;
   updatedAtMs: number;
+}
+
+export type ActivityAction =
+  | 'create'
+  | 'update'
+  | 'save_draft'
+  | 'publish'
+  | 'schedule'
+  | 'unpublish'
+  | 'delete'
+  | 'invite'
+  | 'role_change'
+  | 'activate'
+  | 'deactivate'
+  | 'seed'
+  | 'media_upload'
+  | 'media_delete';
+
+export type ActivityEntityType =
+  | 'site_config'
+  | 'page'
+  | 'service'
+  | 'project'
+  | 'article'
+  | 'client'
+  | 'testimonial'
+  | 'lead'
+  | 'media'
+  | 'admin'
+  | 'admin_invite'
+  | 'system';
+
+export interface ActivityLogRecord {
+  id?: string;
+  actorUid: string;
+  actorEmail: string;
+  actorRole: AdminRole;
+  action: ActivityAction;
+  entityType: ActivityEntityType;
+  entityId: string;
+  summary: string;
+  timestampMs?: number;
+}
+
+export interface SeedMetaRecord {
+  seededAtMs: number;
+  seededBy: string;
+  version: number;
+  counts: {
+    siteConfig: number;
+    pages: number;
+    services: number;
+    projects: number;
+    articles: number;
+    clients: number;
+    testimonials: number;
+  };
 }

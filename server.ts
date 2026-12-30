@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config();
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -17,10 +18,11 @@ import {
 import {
   getMediaStatusPayload,
   handleMediaDeleteRequest,
-  handleMediaSignedUrlRequest,
   handleMediaSignRequest,
+  handleMediaSignedUrlRequest,
   handleMediaVisibilityRequest,
 } from './src/server/cloudinary.ts';
+import { handleScheduledPublishCron } from './src/server/cron.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -68,7 +70,17 @@ async function createServer() {
     });
   });
 
-  app.post('/api/contact', async (req: Request, res: Response) => {
+  const rejectNonPost = (req: Request, res: Response): boolean => {
+    if (req.method !== 'POST') {
+      res.setHeader('Allow', 'POST');
+      res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed' });
+      return true;
+    }
+    return false;
+  };
+
+  app.all('/api/contact', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
     const clientIp = extractClientIp(
       req.headers['x-forwarded-for'],
       req.socket.remoteAddress
@@ -77,17 +89,20 @@ async function createServer() {
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/admin/verify', async (req: Request, res: Response) => {
+  app.all('/api/admin/verify', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
     const result = await verifyFirebaseBearerToken(req.headers.authorization);
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/admin/bootstrap', async (req: Request, res: Response) => {
+  app.all('/api/admin/bootstrap', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
     const result = await bootstrapSuperAdmin(req.headers.authorization);
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/admin/claims', async (req: Request, res: Response) => {
+  app.all('/api/admin/claims', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
     const result = await syncAdminClaims(req.headers.authorization, req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
@@ -96,35 +111,37 @@ async function createServer() {
     res.status(200).json(getMediaStatusPayload());
   });
 
-  app.post('/api/media/sign', async (req: Request, res: Response) => {
-    const result = await handleMediaSignRequest(
-      req.headers.authorization,
-      req.body ?? {}
-    );
+  app.all('/api/media/sign', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleMediaSignRequest(req.headers.authorization, req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/media/delete', async (req: Request, res: Response) => {
-    const result = await handleMediaDeleteRequest(
-      req.headers.authorization,
-      req.body ?? {}
-    );
+  app.all('/api/media/delete', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleMediaDeleteRequest(req.headers.authorization, req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/media/visibility', async (req: Request, res: Response) => {
-    const result = await handleMediaVisibilityRequest(
-      req.headers.authorization,
-      req.body ?? {}
-    );
+  app.all('/api/media/visibility', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleMediaVisibilityRequest(req.headers.authorization, req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
 
-  app.post('/api/media/signed-url', async (req: Request, res: Response) => {
-    const result = await handleMediaSignedUrlRequest(
-      req.headers.authorization,
-      req.body ?? {}
-    );
+  app.all('/api/media/signed-url', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleMediaSignedUrlRequest(req.headers.authorization, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/cron/publish', async (req: Request, res: Response) => {
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      res.setHeader('Allow', 'GET, POST');
+      res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed' });
+      return;
+    }
+    const result = await handleScheduledPublishCron(req.headers.authorization);
     res.status(result.statusCode).json(result.payload);
   });
 

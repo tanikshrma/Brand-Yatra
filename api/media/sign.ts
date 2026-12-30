@@ -1,4 +1,5 @@
 import { handleMediaSignRequest } from '../../src/server/cloudinary.ts';
+import { logServerAdminDiagnostic } from '../../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -12,19 +13,28 @@ interface ServerlessResponse {
   setHeader: (key: string, value: string) => void;
 }
 
-export default async function handler(
-  req: ServerlessRequest,
-  res: ServerlessResponse
-) {
+export default async function handler(req: ServerlessRequest, res: ServerlessResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false, message: 'Method not allowed' });
+    res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed' });
     return;
   }
 
-  const result = await handleMediaSignRequest(
-    req.headers.authorization,
-    req.body ?? {}
-  );
-  res.status(result.statusCode).json(result.payload);
+  try {
+    const authHeader = req.headers.authorization ?? req.headers.Authorization;
+    const result = await handleMediaSignRequest(authHeader, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/media/sign',
+      stage: 'handler_exception',
+      code: 'UNHANDLED_MEDIA_SIGN_ERROR',
+      error: err,
+    });
+    res.status(500).json({
+      ok: false,
+      code: 'UNHANDLED_MEDIA_SIGN_ERROR',
+      message: 'Unexpected error while signing Cloudinary upload request.',
+    });
+  }
 }

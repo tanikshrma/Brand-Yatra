@@ -1,4 +1,7 @@
-import { syncAdminClaims } from '../../src/server/shared.ts';
+import {
+  logServerAdminDiagnostic,
+  syncAdminClaims,
+} from '../../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -18,10 +21,31 @@ export default async function handler(
 ) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false, message: 'Method not allowed' });
+    res.status(405).json({
+      ok: false,
+      code: 'METHOD_NOT_ALLOWED',
+      message: 'Method not allowed',
+    });
     return;
   }
 
-  const result = await syncAdminClaims(req.headers.authorization, req.body ?? {});
-  res.status(result.statusCode).json(result.payload);
+  try {
+    const authHeader =
+      req.headers.authorization ?? req.headers.Authorization;
+    const result = await syncAdminClaims(authHeader, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/claims',
+      stage: 'handler_exception',
+      code: 'UNHANDLED_CLAIMS_ERROR',
+      error: err,
+    });
+    res.status(500).json({
+      ok: false,
+      code: 'UNHANDLED_CLAIMS_ERROR',
+      message:
+        'Unexpected server error while syncing administrator custom claims. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+    });
+  }
 }

@@ -41,10 +41,9 @@ import type {
   CmsServiceRecord,
   SiteConfigBundle,
 } from './cms/types';
-import { listAllArticles, listAllProjects, listAllServices } from './cms/service';
 import type { LegalDocSlug } from './pages/LegalPage';
 
-/* Code-split secondary route bundles & CMS dashboard for optimal public LCP/INP */
+/* Code-split secondary route bundles for optimal public LCP/INP */
 const AboutPage = lazy(() =>
   import('./pages/AboutPage').then((m) => ({ default: m.AboutPage }))
 );
@@ -75,13 +74,13 @@ const LegalPage = lazy(() =>
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
-const AdminPage = lazy(() =>
-  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
-);
 const LetsTalkModal = lazy(() =>
   import('./components/contact/LetsTalkModal').then((m) => ({
     default: m.LetsTalkModal,
   }))
+);
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
 );
 
 gsap.registerPlugin(ScrollTrigger);
@@ -95,14 +94,6 @@ function getQueryParam(key: string): string | undefined {
   if (typeof window === 'undefined') return undefined;
   const val = new URLSearchParams(window.location.search).get(key);
   return val ? val : undefined;
-}
-
-function isPreviewModeActive(): boolean {
-  return getQueryParam('preview') === 'true';
-}
-
-function isAdminPath(pathname: AppRoute): boolean {
-  return pathname === '/admin' || pathname.startsWith('/admin/');
 }
 
 function resolveLegalSlug(pathname: AppRoute): LegalDocSlug | undefined {
@@ -134,13 +125,7 @@ function updateRouteMetadata(params: {
   const { route, siteConfig, matchedService, matchedProject, matchedArticle } = params;
   const brand = siteConfig.global.brandName || 'Brand Yatra';
 
-  if (isAdminPath(route)) {
-    document.title = `CMS Admin Dashboard — ${brand}`;
-    ensureMetaRobots(true);
-    return;
-  }
-
-  ensureMetaRobots(isPreviewModeActive());
+  ensureMetaRobots(false);
 
   let title = `404 — Page Not Found | ${brand}`;
   let description =
@@ -256,7 +241,7 @@ function RouteScrollReset({
 }
 
 function AppShell() {
-  const { siteConfig, services, projects, articles, isAdmin } = useCms();
+  const { siteConfig, services, projects, articles } = useCms();
 
   const [currentPath, setCurrentPath] = useState<AppRoute>(getNormalizedRoute);
   const [pendingHash, setPendingHash] = useState<string | null>(() =>
@@ -267,16 +252,6 @@ function AppShell() {
   const [preselectedService, setPreselectedService] = useState<string | undefined>(
     () => getQueryParam('service')
   );
-  const [previewEnabled, setPreviewEnabled] = useState<boolean>(isPreviewModeActive);
-  const [adminDraftServices, setAdminDraftServices] = useState<CmsServiceRecord[] | null>(
-    null
-  );
-  const [adminDraftProjects, setAdminDraftProjects] = useState<CmsProjectRecord[] | null>(
-    null
-  );
-  const [adminDraftArticles, setAdminDraftArticles] = useState<CmsArticleRecord[] | null>(
-    null
-  );
   const [isLetsTalkOpen, setIsLetsTalkOpen] = useState(false);
   const [hasLoadedModal, setHasLoadedModal] = useState(false);
   const [modalService, setModalService] = useState<string | undefined>(undefined);
@@ -284,29 +259,6 @@ function AppShell() {
   const mainRef = useRef<HTMLElement | null>(null);
   const hasMountedRouteRef = useRef(false);
   const { scrollTo, resetScrollTop, resizeScroll } = useSmoothScroll();
-
-  const isAdminRoute = isAdminPath(currentPath);
-
-  /* Load draft records ONLY when authenticated admin explicitly opens ?preview=true */
-  useEffect(() => {
-    if (!previewEnabled || !isAdmin || isAdminRoute) {
-      return;
-    }
-    let active = true;
-    Promise.all([listAllServices(), listAllProjects(), listAllArticles()])
-      .then(([allSrv, allProj, allArt]) => {
-        if (!active) return;
-        setAdminDraftServices(allSrv);
-        setAdminDraftProjects(allProj);
-        setAdminDraftArticles(allArt);
-      })
-      .catch(() => {
-        /* Fallback cleanly to public lists */
-      });
-    return () => {
-      active = false;
-    };
-  }, [previewEnabled, isAdmin, isAdminRoute, currentPath]);
 
   const handleNavigate = useCallback(
     (nextPath: AppRoute, hash?: string) => {
@@ -317,7 +269,6 @@ function AppShell() {
 
       const params = rawSearch ? new URLSearchParams(rawSearch) : null;
       setPreselectedService(params?.get('service') ?? undefined);
-      setPreviewEnabled(params?.get('preview') === 'true');
 
       if (normalizedNext !== currentPath || searchSuffix !== window.location.search) {
         if (!hash) {
@@ -353,7 +304,6 @@ function AppShell() {
       }
       setCurrentPath(route);
       setPreselectedService(getQueryParam('service'));
-      setPreviewEnabled(isPreviewModeActive());
       setPendingHash(nextHash);
     };
 
@@ -374,8 +324,6 @@ function AppShell() {
       hasMountedRouteRef.current = true;
       return;
     }
-
-    if (isAdminRoute) return;
 
     const mainEl = mainRef.current;
     if (!mainEl) return;
@@ -400,65 +348,46 @@ function AppShell() {
     return () => {
       tween.kill();
     };
-  }, [currentPath, isAdminRoute]);
-
-  const effectiveServices = useMemo(
-    () =>
-      previewEnabled && isAdmin && adminDraftServices ? adminDraftServices : services,
-    [previewEnabled, isAdmin, adminDraftServices, services]
-  );
-
-  const effectiveProjects = useMemo(
-    () =>
-      previewEnabled && isAdmin && adminDraftProjects ? adminDraftProjects : projects,
-    [previewEnabled, isAdmin, adminDraftProjects, projects]
-  );
-
-  const effectiveArticles = useMemo(
-    () =>
-      previewEnabled && isAdmin && adminDraftArticles ? adminDraftArticles : articles,
-    [previewEnabled, isAdmin, adminDraftArticles, articles]
-  );
+  }, [currentPath]);
 
   const matchedService = useMemo(() => {
     if (!currentPath.startsWith('/services/')) return undefined;
     const slug = currentPath.slice('/services/'.length);
     if (!slug || slug.includes('/')) return undefined;
-    const candidate = effectiveServices.find((s) => s.slug === slug);
-    if (!candidate) return undefined;
-    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
-      return undefined;
-    }
+    const candidate = services.find((s) => s.slug === slug);
+    if (!candidate || candidate.status !== 'published') return undefined;
     return candidate;
-  }, [currentPath, effectiveServices, previewEnabled, isAdmin]);
+  }, [currentPath, services]);
 
   const matchedProject = useMemo(() => {
     if (!currentPath.startsWith('/work/')) return undefined;
     const slug = currentPath.slice('/work/'.length);
     if (!slug || slug.includes('/')) return undefined;
-    const candidate = effectiveProjects.find((p) => p.slug === slug);
-    if (!candidate) return undefined;
-    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
-      return undefined;
-    }
+    const candidate = projects.find((p) => p.slug === slug);
+    if (!candidate || candidate.status !== 'published') return undefined;
     return candidate;
-  }, [currentPath, effectiveProjects, previewEnabled, isAdmin]);
+  }, [currentPath, projects]);
 
   const matchedArticle = useMemo(() => {
     if (!currentPath.startsWith('/insights/')) return undefined;
     const slug = currentPath.slice('/insights/'.length);
     if (!slug || slug.includes('/')) return undefined;
-    const candidate = effectiveArticles.find((a) => a.slug === slug);
-    if (!candidate) return undefined;
-    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
-      return undefined;
-    }
+    const candidate = articles.find((a) => a.slug === slug);
+    if (!candidate || candidate.status !== 'published') return undefined;
     return candidate;
-  }, [currentPath, effectiveArticles, previewEnabled, isAdmin]);
+  }, [currentPath, articles]);
 
   const matchedLegalSlug = resolveLegalSlug(currentPath);
 
+  const isAdminRoute =
+    currentPath === '/admin' || currentPath.startsWith('/admin/');
+
   useEffect(() => {
+    if (isAdminRoute) {
+      ensureMetaRobots(true);
+      return;
+    }
+
     updateRouteMetadata({
       route: currentPath,
       siteConfig,
@@ -506,36 +435,17 @@ function AppShell() {
     resizeScroll,
   ]);
 
+  const vis = siteConfig.homepage.sectionVisibility;
+
   if (isAdminRoute) {
     return (
       <GlobalInteractions disableEffects>
-        <Suspense
-          fallback={
-            <div className="min-h-screen bg-[#F7F7F5] text-[#111111] flex items-center justify-center">
-              <div className="flex flex-col items-center gap-3">
-                <div className="w-8 h-8 rounded-full border-2 border-[#111111]/15 border-t-[#F8C311] animate-spin" />
-                <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#555555]">
-                  Loading CMS Workspace
-                </p>
-              </div>
-            </div>
-          }
-        >
-          <AdminPage onNavigatePublic={handleNavigate} />
+        <Suspense fallback={<div className="min-h-screen bg-[#0D0D0D]" aria-busy="true" />}>
+          <AdminPage onNavigate={handleNavigate} />
         </Suspense>
       </GlobalInteractions>
     );
   }
-
-  const vis = siteConfig.homepage.sectionVisibility;
-  const isDraftPreview =
-    previewEnabled &&
-    isAdmin &&
-    Boolean(
-      (matchedService && matchedService.status === 'draft') ||
-        (matchedProject && matchedProject.status === 'draft') ||
-        (matchedArticle && matchedArticle.status === 'draft')
-    );
 
   return (
     <GlobalInteractions>
@@ -549,21 +459,6 @@ function AppShell() {
         >
           Skip to main content
         </a>
-
-        {isDraftPreview && (
-          <div className="fixed bottom-4 left-4 z-[110] flex items-center gap-3 bg-[#141414]/95 border border-[#F8C311] px-4 py-2.5 shadow-xl">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F8C311]">
-              Draft Preview Mode
-            </span>
-            <button
-              type="button"
-              onClick={() => handleNavigate('/admin')}
-              className="text-[11px] font-semibold uppercase tracking-[0.12em] px-2.5 py-1 bg-[#F8C311] text-[#0D0D0D] cursor-pointer hover:bg-[#ffcf33]"
-            >
-              Back to CMS
-            </button>
-          </div>
-        )}
 
         <Header
           currentPath={currentPath}

@@ -15,8 +15,6 @@ import {
   normalizePreselectedService,
   validateContactPayload,
 } from '../../data/contact';
-import { createPublicLead } from '../../cms/service';
-import { isFirebaseConfigured } from '../../lib/firebase';
 import { BrandButton } from '../ui/BrandButton';
 import { BrandCheckbox, BrandSelect } from '../ui/BrandFormControls';
 import { useSmoothScroll } from '../animations/SmoothScrollProvider';
@@ -290,7 +288,6 @@ export function LetsTalkModal({
         return;
       }
 
-      const isHoneypotTriggered = Boolean(websiteHoneypot.trim());
       if (!response.ok || !payload?.ok) {
         const serverMsg =
           payload?.code === 'RATE_LIMITED' && payload.message
@@ -301,20 +298,6 @@ export function LetsTalkModal({
           message: serverMsg,
         });
         return;
-      }
-
-      if (!isHoneypotTriggered && !payload.serverPersisted && isFirebaseConfigured) {
-        await createPublicLead({
-          fullName,
-          email,
-          phone,
-          company,
-          service,
-          budget,
-          projectDetails,
-          source: 'lets_talk_modal',
-          emailDelivered: Boolean(payload.emailDelivered),
-        });
       }
 
       setFullName('');

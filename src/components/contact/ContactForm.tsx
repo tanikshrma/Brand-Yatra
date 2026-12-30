@@ -15,8 +15,6 @@ import {
   validateContactPayload,
 } from '../../data/contact';
 import { useCms } from '../../context/CmsContext';
-import { createPublicLead } from '../../cms/service';
-import { isFirebaseConfigured } from '../../lib/firebase';
 import { BrandButton } from '../ui/BrandButton';
 import { BrandCheckbox, BrandSelect } from '../ui/BrandFormControls';
 import { useGSAPReveal, useTextReveal } from '../animations/gsapHooks';
@@ -140,7 +138,6 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
         return;
       }
 
-      const isHoneypotTriggered = Boolean(websiteHoneypot.trim());
       if (!response.ok || !payload?.ok) {
         const serverMsg =
           payload?.code === 'RATE_LIMITED' && payload.message
@@ -153,21 +150,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
         return;
       }
 
-      if (!isHoneypotTriggered && !payload.serverPersisted && isFirebaseConfigured) {
-        await createPublicLead({
-          fullName,
-          email,
-          phone,
-          company,
-          service,
-          budget,
-          projectDetails,
-          source: 'contact_page',
-          emailDelivered: Boolean(payload.emailDelivered),
-        });
-      }
-
-      /* Clear form fields ONLY after confirmed persistence/delivery */
+      /* Clear form fields ONLY after confirmed server handling */
       setFullName('');
       setEmail('');
       setPhone('');

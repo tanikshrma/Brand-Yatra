@@ -1,124 +1,286 @@
 import crypto from 'crypto';
-import { verifyFirebaseBearerToken } from './shared.ts';
+import { FieldValue } from 'firebase-admin/firestore';
+import {
+  getFirebaseServerMeta,
+  getFirestoreForAdmin,
+  isPlaceholderEnvValue,
+  logServerAdminDiagnostic,
+  requireVerifiedAdmin,
+  resolveAdminApp,
+} from './shared.ts';
 
-const MAX_CLOUDINARY_BYTES = 10 * 1024 * 1024;
-const ALLOWED_FORMATS = ['webp', 'jpg', 'jpeg', 'png', 'svg', 'avif', 'gif'];
-const CLOUDINARY_ROOT_PREFIX = 'brand-yatra';
+export const ALLOWED_MEDIA_FOLDERS = [
+  'brand-yatra',
+  'brand-yatra/home',
+  'brand-yatra/about',
+  'brand-yatra/services',
+  'brand-yatra/projects',
+  'brand-yatra/articles',
+  'brand-yatra/clients',
+  'brand-yatra/testimonials',
+  'brand-yatra/media',
+  'brand-yatra/seo',
+] as const;
 
-interface CloudinaryConfig {
+export type AllowedMediaFolder = (typeof ALLOWED_MEDIA_FOLDERS)[number];
+export type CloudinaryResourceType = 'image' | 'video' | 'raw' | 'auto';
+export type CloudinaryUploadType = 'upload' | 'private' | 'authenticated';
+
+const ALLOWED_IMAGE_MIME = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+  'image/svg+xml',
+]);
+
+const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/webm']);
+const ALLOWED_RAW_MIME = new Set(['application/pdf']);
+
+const ALLOWED_FORMATS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'avif',
+  'gif',
+  'svg',
+  'pdf',
+  'mp4',
+  'webm',
+]);
+
+export const MAX_IMAGE_OR_RAW_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_VIDEO_BYTES = 50 * 1024 * 1024; // 50 MB
+
+export interface CloudinaryConfigInspection {
+  configured: boolean;
+  missingVars: string[];
   cloudName: string;
   apiKey: string;
   apiSecret: string;
-  configured: boolean;
-  missingVars: string[];
 }
 
-export function inspectCloudinaryConfig(): CloudinaryConfig {
+export function inspectCloudinaryConfig(): CloudinaryConfigInspection {
   const cloudName = (process.env.CLOUDINARY_CLOUD_NAME || '').trim();
   const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
   const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
 
   const missingVars: string[] = [];
-  if (!cloudName) missingVars.push('CLOUDINARY_CLOUD_NAME');
-  if (!apiKey) missingVars.push('CLOUDINARY_API_KEY');
-  if (!apiSecret) missingVars.push('CLOUDINARY_API_SECRET');
+  if (isPlaceholderEnvValue(cloudName)) missingVars.push('CLOUDINARY_CLOUD_NAME');
+  if (isPlaceholderEnvValue(apiKey)) missingVars.push('CLOUDINARY_API_KEY');
+  if (isPlaceholderEnvValue(apiSecret)) missingVars.push('CLOUDINARY_API_SECRET');
 
   return {
+    configured: missingVars.length === 0,
+    missingVars,
     cloudName,
     apiKey,
     apiSecret,
-    configured: missingVars.length === 0,
-    missingVars,
   };
 }
 
-function sanitizeSegment(raw: string, fallback = 'general'): string {
-  const cleaned = raw
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
-  return cleaned || fallback;
+export function getMediaStatusPayload(): {
+  ok: true;
+  configured: boolean;
+  missingVars: string[];
+} {
+  const cfg = inspectCloudinaryConfig();
+  return {
+    ok: true,
+    configured: cfg.configured,
+    missingVars: cfg.missingVars,
+  };
 }
 
-function isValidCloudinaryPublicId(publicId: string): boolean {
-  if (!publicId || publicId.length > 300) return false;
-  if (!publicId.startsWith(`${CLOUDINARY_ROOT_PREFIX}/`)) return false;
-  return /^[a-zA-Z0-9/_-]+$/.test(publicId) && !publicId.includes('..');
+export function validateMediaFolder(
+  input: unknown
+): { ok: true; folder: AllowedMediaFolder } | { ok: false; message: string } {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw) {
+    return { ok: true, folder: 'brand-yatra/media' };
+  }
+  if (
+    raw.includes('..') ||
+    raw.includes('\\') ||
+    raw.startsWith('/') ||
+    raw.endsWith('/') ||
+    raw.includes('//')
+  ) {
+    return { ok: false, message: 'Invalid upload folder path.' };
+  }
+  if (!(ALLOWED_MEDIA_FOLDERS as readonly string[]).includes(raw)) {
+    return {
+      ok: false,
+      message: `Upload folder "${raw}" is not allowed. Allowed folders: ${ALLOWED_MEDIA_FOLDERS.join(', ')}.`,
+    };
+  }
+  return { ok: true, folder: raw as AllowedMediaFolder };
 }
 
-function signCloudinaryParams(
-  params: Record<string, string | number>,
+export function validatePublicId(
+  input: unknown
+): { ok: true; publicId: string } | { ok: false; message: string } {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw) {
+    return { ok: false, message: 'Missing Cloudinary publicId.' };
+  }
+  if (
+    raw.length > 260 ||
+    raw.includes('..') ||
+    raw.includes('\\') ||
+    raw.startsWith('/') ||
+    raw.endsWith('/') ||
+    raw.includes('//') ||
+    !/^[a-zA-Z0-9/_-]+$/.test(raw)
+  ) {
+    return { ok: false, message: 'Invalid Cloudinary publicId format.' };
+  }
+  if (!raw.startsWith('brand-yatra/')) {
+    return {
+      ok: false,
+      message: 'Cloudinary operations are restricted to assets under "brand-yatra/".',
+    };
+  }
+  return { ok: true, publicId: raw };
+}
+
+export interface ValidatedUploadDescriptor {
+  folder: AllowedMediaFolder;
+  resourceType: 'image' | 'video' | 'raw';
+  uploadType: CloudinaryUploadType;
+  contentType: string;
+  sizeBytes: number;
+  maxBytes: number;
+}
+
+export function validateUploadDescriptor(
+  rawBody: unknown
+): { ok: true; data: ValidatedUploadDescriptor } | { ok: false; code: string; message: string } {
+  const body =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+
+  const folderResult = validateMediaFolder(body.folder);
+  if (!folderResult.ok) {
+    return { ok: false, code: 'INVALID_FOLDER', message: folderResult.message };
+  }
+
+  const contentType =
+    typeof body.contentType === 'string' ? body.contentType.trim().toLowerCase() : '';
+  const requestedResourceType =
+    typeof body.resourceType === 'string' ? body.resourceType.trim().toLowerCase() : '';
+  const sizeBytes =
+    typeof body.sizeBytes === 'number' && Number.isFinite(body.sizeBytes)
+      ? Math.floor(body.sizeBytes)
+      : NaN;
+
+  let resolvedResourceType: 'image' | 'video' | 'raw' | null = null;
+  if (ALLOWED_IMAGE_MIME.has(contentType)) {
+    resolvedResourceType = 'image';
+  } else if (ALLOWED_VIDEO_MIME.has(contentType)) {
+    resolvedResourceType = 'video';
+  } else if (ALLOWED_RAW_MIME.has(contentType)) {
+    resolvedResourceType = 'raw';
+  }
+
+  if (!resolvedResourceType) {
+    return {
+      ok: false,
+      code: 'UNSUPPORTED_FILE_TYPE',
+      message:
+        'Unsupported file type. Allowed: JPEG, PNG, WebP, AVIF, GIF, SVG, PDF, MP4, and WebM.',
+    };
+  }
+
+  if (
+    requestedResourceType &&
+    requestedResourceType !== 'auto' &&
+    requestedResourceType !== resolvedResourceType
+  ) {
+    return {
+      ok: false,
+      code: 'RESOURCE_TYPE_MISMATCH',
+      message: `Requested resourceType "${requestedResourceType}" does not match contentType "${contentType}".`,
+    };
+  }
+
+  const maxBytes =
+    resolvedResourceType === 'video' ? MAX_VIDEO_BYTES : MAX_IMAGE_OR_RAW_BYTES;
+  if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
+    return {
+      ok: false,
+      code: 'INVALID_FILE_SIZE',
+      message: 'A positive numeric sizeBytes value is required.',
+    };
+  }
+  if (sizeBytes > maxBytes) {
+    return {
+      ok: false,
+      code: 'FILE_TOO_LARGE',
+      message: `File size exceeds the ${Math.round(maxBytes / (1024 * 1024))}MB limit for ${resolvedResourceType} uploads.`,
+    };
+  }
+
+  const uploadTypeRaw =
+    typeof body.uploadType === 'string' ? body.uploadType.trim().toLowerCase() : 'upload';
+  if (
+    uploadTypeRaw !== 'upload' &&
+    uploadTypeRaw !== 'private' &&
+    uploadTypeRaw !== 'authenticated'
+  ) {
+    return {
+      ok: false,
+      code: 'INVALID_UPLOAD_TYPE',
+      message: 'uploadType must be "upload", "private", or "authenticated".',
+    };
+  }
+
+  return {
+    ok: true,
+    data: {
+      folder: folderResult.folder,
+      resourceType: resolvedResourceType,
+      uploadType: uploadTypeRaw,
+      contentType,
+      sizeBytes,
+      maxBytes,
+    },
+  };
+}
+
+export function signCloudinaryParams(
+  params: Record<string, string | number | boolean | undefined>,
   apiSecret: string
 ): string {
-  const sorted = Object.keys(params)
-    .filter((k) => params[k] !== undefined && params[k] !== '')
+  const canonical = Object.keys(params)
+    .filter((key) => {
+      const val = params[key];
+      return val !== undefined && val !== null && String(val) !== '';
+    })
     .sort()
-    .map((k) => `${k}=${params[k]}`)
+    .map((key) => `${key}=${String(params[key])}`)
     .join('&');
+
   return crypto
     .createHash('sha1')
-    .update(`${sorted}${apiSecret}`)
+    .update(`${canonical}${apiSecret}`, 'utf8')
     .digest('hex');
 }
 
-export function buildSignedDeliveryUrl(params: {
-  cloudName: string;
-  apiSecret: string;
-  publicId: string;
-  format?: string;
-  type: 'upload' | 'private' | 'authenticated';
-  version?: string | number;
-}): string {
-  const ext = (params.format || '').replace(/^\./, '').toLowerCase();
-  const fileSuffix = ext ? `${params.publicId}.${ext}` : params.publicId;
-  const versionPart = params.version ? `v${params.version}/` : '';
-
-  if (params.type === 'upload') {
-    const isSvg = ext === 'svg';
-    const transform = isSvg ? '' : 'f_auto,q_auto/';
-    return `https://res.cloudinary.com/${encodeURIComponent(
-      params.cloudName
-    )}/image/upload/${transform}${versionPart}${fileSuffix}`;
-  }
-
-  /* Private / Authenticated Cloudinary URL signature (SHA-1 base64url first 8 chars) */
-  const toSign = `${fileSuffix}${params.apiSecret}`;
-  const sig = crypto
-    .createHash('sha1')
-    .update(toSign)
-    .digest('base64')
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .slice(0, 8);
-
-  return `https://res.cloudinary.com/${encodeURIComponent(
-    params.cloudName
-  )}/image/${params.type}/s--${sig}--/${versionPart}${fileSuffix}`;
-}
-
-export function getMediaStatusPayload() {
-  const cfg = inspectCloudinaryConfig();
-  return {
-    provider: 'cloudinary',
-    configured: cfg.configured,
-    missingVars: cfg.missingVars,
-    maxBytes: MAX_CLOUDINARY_BYTES,
-    allowedFormats: ALLOWED_FORMATS,
-  };
+function buildBasicAuthHeader(apiKey: string, apiSecret: string): string {
+  return `Basic ${Buffer.from(`${apiKey}:${apiSecret}`, 'utf8').toString('base64')}`;
 }
 
 export async function handleMediaSignRequest(
   authHeader: string | string[] | undefined,
   rawBody: unknown
 ): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
-  const authCheck = await verifyFirebaseBearerToken(authHeader);
-  if (authCheck.statusCode !== 200 || !authCheck.payload.ok) {
-    return {
-      statusCode: authCheck.statusCode,
-      payload: authCheck.payload as Record<string, unknown>,
-    };
+  const authResult = await requireVerifiedAdmin(authHeader, {
+    route: '/api/media/sign',
+  });
+  if (!authResult.ok) {
+    return { statusCode: authResult.statusCode, payload: authResult.payload };
   }
 
   const cfg = inspectCloudinaryConfig();
@@ -129,48 +291,30 @@ export async function handleMediaSignRequest(
         ok: false,
         code: 'CLOUDINARY_NOT_CONFIGURED',
         missingVars: cfg.missingVars,
-        message: `Cloudinary is not configured. Missing server env vars: ${cfg.missingVars.join(', ')}.`,
+        message: `Cloudinary is not configured on the server. Missing environment variable(s): ${cfg.missingVars.join(', ')}.`,
       },
     };
   }
 
-  const bodyObj =
-    rawBody && typeof rawBody === 'object'
-      ? (rawBody as Record<string, unknown>)
-      : {};
-  const visibility = bodyObj.visibility === 'draft' ? 'draft' : 'published';
-  const safeFolder = sanitizeSegment(
-    typeof bodyObj.folder === 'string' ? bodyObj.folder : 'general'
-  );
-  const fullFolder = `${CLOUDINARY_ROOT_PREFIX}/${visibility}/${safeFolder}`;
-  const deliveryType = visibility === 'draft' ? 'private' : 'upload';
-  const overwrite = Boolean(bodyObj.overwrite);
-  const requestedPublicId =
-    typeof bodyObj.publicId === 'string' ? bodyObj.publicId.trim() : '';
-
-  const timestamp = Math.floor(Date.now() / 1000);
-  const paramsToSign: Record<string, string | number> = {
-    allowed_formats: ALLOWED_FORMATS.join(','),
-    timestamp,
-    type: deliveryType,
-  };
-
-  if (overwrite && isValidCloudinaryPublicId(requestedPublicId)) {
-    paramsToSign.public_id = requestedPublicId;
-    paramsToSign.overwrite = 'true';
-    paramsToSign.invalidate = 'true';
-  } else {
-    const baseName = sanitizeSegment(
-      typeof bodyObj.fileName === 'string'
-        ? bodyObj.fileName.replace(/\.[^/.]+$/, '')
-        : 'asset',
-      'asset'
-    );
-    const uniqueSuffix = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    paramsToSign.folder = fullFolder;
-    paramsToSign.public_id = `${uniqueSuffix}-${baseName}`;
+  const validated = validateUploadDescriptor(rawBody);
+  if (!validated.ok) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: validated.code,
+        message: validated.message,
+      },
+    };
   }
 
+  const timestamp = Math.floor(Date.now() / 1000);
+  const { folder, resourceType, uploadType, maxBytes } = validated.data;
+  const paramsToSign: Record<string, string | number> = {
+    folder,
+    timestamp,
+    type: uploadType,
+  };
   const signature = signCloudinaryParams(paramsToSign, cfg.apiSecret);
 
   return {
@@ -179,19 +323,443 @@ export async function handleMediaSignRequest(
       ok: true,
       cloudName: cfg.cloudName,
       apiKey: cfg.apiKey,
-      signature,
       timestamp,
-      folder: paramsToSign.folder || undefined,
-      publicId: paramsToSign.public_id,
-      type: deliveryType,
-      overwrite: paramsToSign.overwrite ? 'true' : undefined,
-      invalidate: paramsToSign.invalidate ? 'true' : undefined,
-      allowedFormats: paramsToSign.allowed_formats,
-      uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(
-        cfg.cloudName
-      )}/image/upload`,
-      visibility,
-      maxBytes: MAX_CLOUDINARY_BYTES,
+      signature,
+      folder,
+      resourceType,
+      uploadType,
+      maxBytes,
+      uploadUrl: `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/upload`,
+    },
+  };
+}
+
+export async function handleMediaDeleteRequest(
+  authHeader: string | string[] | undefined,
+  rawBody: unknown
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  /* Per Phase 2 RBAC Decision 2: permanent deletion is strictly super_admin ONLY. */
+  const authResult = await requireVerifiedAdmin(authHeader, {
+    requiredRole: 'super_admin',
+    route: '/api/media/delete',
+  });
+  if (!authResult.ok) {
+    return { statusCode: authResult.statusCode, payload: authResult.payload };
+  }
+
+  const body =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+  const publicIdResult = validatePublicId(body.publicId);
+  if (!publicIdResult.ok) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_PUBLIC_ID',
+        message: publicIdResult.message,
+      },
+    };
+  }
+
+  const resourceTypeRaw =
+    typeof body.resourceType === 'string' ? body.resourceType.trim().toLowerCase() : 'image';
+  const resourceType: 'image' | 'video' | 'raw' =
+    resourceTypeRaw === 'video' || resourceTypeRaw === 'raw' ? resourceTypeRaw : 'image';
+  const uploadTypeRaw =
+    typeof body.uploadType === 'string' ? body.uploadType.trim().toLowerCase() : 'upload';
+  const uploadType: CloudinaryUploadType =
+    uploadTypeRaw === 'private' || uploadTypeRaw === 'authenticated'
+      ? uploadTypeRaw
+      : 'upload';
+  const mediaId =
+    typeof body.mediaId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.mediaId.trim())
+      ? body.mediaId.trim()
+      : '';
+
+  const cfg = inspectCloudinaryConfig();
+  if (!cfg.configured) {
+    return {
+      statusCode: 503,
+      payload: {
+        ok: false,
+        code: 'CLOUDINARY_NOT_CONFIGURED',
+        missingVars: cfg.missingVars,
+        message: `Cloudinary is not configured on the server. Missing environment variable(s): ${cfg.missingVars.join(', ')}.`,
+      },
+    };
+  }
+
+  if (mediaId) {
+    const initCheck = resolveAdminApp('/api/media/delete');
+    if (initCheck.ok) {
+      try {
+        const meta = getFirebaseServerMeta();
+        const firestore = getFirestoreForAdmin(initCheck.app, meta.databaseId);
+        const snap = await firestore.doc(`media/${mediaId}`).get();
+        if (snap.exists) {
+          const storedId = String(snap.data()?.cloudinaryPublicId || snap.data()?.storagePath || '').trim();
+          if (storedId && storedId !== publicIdResult.publicId) {
+            return {
+              statusCode: 400,
+              payload: {
+                ok: false,
+                code: 'MEDIA_ID_MISMATCH',
+                message: 'Provided mediaId does not match the specified Cloudinary publicId.',
+              },
+            };
+          }
+        }
+      } catch (err) {
+        logServerAdminDiagnostic({
+          route: '/api/media/delete',
+          stage: 'firestore_media_verify',
+          code: 'MEDIA_VERIFY_LOOKUP_FAILED',
+          error: err,
+          extra: { mediaId },
+        });
+      }
+    }
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = signCloudinaryParams(
+    {
+      invalidate: 'true',
+      public_id: publicIdResult.publicId,
+      timestamp,
+      type: uploadType,
+    },
+    cfg.apiSecret
+  );
+
+  let cloudinaryResult = 'unknown';
+  try {
+    const form = new URLSearchParams({
+      public_id: publicIdResult.publicId,
+      api_key: cfg.apiKey,
+      timestamp: String(timestamp),
+      type: uploadType,
+      invalidate: 'true',
+      signature,
+    });
+
+    const response = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/destroy`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      }
+    );
+
+    const payload = (await response.json().catch(() => null)) as {
+      result?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok) {
+      logServerAdminDiagnostic({
+        route: '/api/media/delete',
+        stage: 'cloudinary_destroy',
+        code: 'CLOUDINARY_DELETE_FAILED',
+        extra: { status: response.status, publicId: publicIdResult.publicId },
+      });
+      return {
+        statusCode: 502,
+        payload: {
+          ok: false,
+          code: 'CLOUDINARY_DELETE_FAILED',
+          message: payload?.error?.message || 'Cloudinary asset deletion failed.',
+        },
+      };
+    }
+
+    cloudinaryResult = payload?.result || 'ok';
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/media/delete',
+      stage: 'cloudinary_destroy',
+      code: 'CLOUDINARY_REQUEST_ERROR',
+      error: err,
+    });
+    return {
+      statusCode: 502,
+      payload: {
+        ok: false,
+        code: 'CLOUDINARY_REQUEST_ERROR',
+        message: 'Failed to communicate with Cloudinary destroy API.',
+      },
+    };
+  }
+
+  let metadataDeleted = false;
+  if (mediaId) {
+    const init = resolveAdminApp('/api/media/delete');
+    if (init.ok) {
+      try {
+        const meta = getFirebaseServerMeta();
+        const firestore = getFirestoreForAdmin(init.app, meta.databaseId);
+        await firestore.doc(`media/${mediaId}`).delete();
+        await firestore.collection('activity_logs').add({
+          actorUid: authResult.uid,
+          actorEmail: authResult.email,
+          actorRole: authResult.role,
+          action: 'media_delete',
+          entityType: 'media',
+          entityId: mediaId,
+          summary: `Deleted Cloudinary asset "${publicIdResult.publicId}" (${cloudinaryResult}).`,
+          timestamp: FieldValue.serverTimestamp(),
+        });
+        metadataDeleted = true;
+      } catch (err) {
+        logServerAdminDiagnostic({
+          route: '/api/media/delete',
+          stage: 'firestore_metadata_delete',
+          code: 'MEDIA_METADATA_SYNC_FAILED',
+          error: err,
+          extra: { mediaId },
+        });
+      }
+    }
+  }
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      publicId: publicIdResult.publicId,
+      result: cloudinaryResult,
+      metadataDeleted,
+    },
+  };
+}
+
+export async function handleMediaVisibilityRequest(
+  authHeader: string | string[] | undefined,
+  rawBody: unknown
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const authResult = await requireVerifiedAdmin(authHeader, {
+    route: '/api/media/visibility',
+  });
+  if (!authResult.ok) {
+    return { statusCode: authResult.statusCode, payload: authResult.payload };
+  }
+
+  const body =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+  const publicIdResult = validatePublicId(body.publicId);
+  if (!publicIdResult.ok) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_PUBLIC_ID',
+        message: publicIdResult.message,
+      },
+    };
+  }
+
+  const targetVisibility =
+    body.visibility === 'published' || body.visibility === 'draft'
+      ? body.visibility
+      : null;
+  if (!targetVisibility) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_VISIBILITY',
+        message: 'visibility must be "published" or "draft".',
+      },
+    };
+  }
+
+  const fromTypeRaw =
+    typeof body.fromType === 'string' ? body.fromType.trim().toLowerCase() : '';
+  const fromType: CloudinaryUploadType =
+    fromTypeRaw === 'upload' || fromTypeRaw === 'private' || fromTypeRaw === 'authenticated'
+      ? fromTypeRaw
+      : targetVisibility === 'published'
+        ? 'authenticated'
+        : 'upload';
+  const toType: CloudinaryUploadType =
+    targetVisibility === 'published' ? 'upload' : 'authenticated';
+
+  if (fromType === toType) {
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        publicId: publicIdResult.publicId,
+        visibility: targetVisibility,
+        cloudinaryType: toType,
+        changed: false,
+      },
+    };
+  }
+
+  const resourceTypeRaw =
+    typeof body.resourceType === 'string' ? body.resourceType.trim().toLowerCase() : 'image';
+  const resourceType: 'image' | 'video' | 'raw' =
+    resourceTypeRaw === 'video' || resourceTypeRaw === 'raw' ? resourceTypeRaw : 'image';
+  const mediaId =
+    typeof body.mediaId === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(body.mediaId.trim())
+      ? body.mediaId.trim()
+      : '';
+
+  const cfg = inspectCloudinaryConfig();
+  if (!cfg.configured) {
+    return {
+      statusCode: 503,
+      payload: {
+        ok: false,
+        code: 'CLOUDINARY_NOT_CONFIGURED',
+        missingVars: cfg.missingVars,
+        message: `Cloudinary is not configured on the server. Missing environment variable(s): ${cfg.missingVars.join(', ')}.`,
+      },
+    };
+  }
+
+  if (mediaId) {
+    const initCheck = resolveAdminApp('/api/media/visibility');
+    if (initCheck.ok) {
+      try {
+        const meta = getFirebaseServerMeta();
+        const firestore = getFirestoreForAdmin(initCheck.app, meta.databaseId);
+        const snap = await firestore.doc(`media/${mediaId}`).get();
+        if (snap.exists) {
+          const storedId = String(snap.data()?.cloudinaryPublicId || snap.data()?.storagePath || '').trim();
+          if (storedId && storedId !== publicIdResult.publicId) {
+            return {
+              statusCode: 400,
+              payload: {
+                ok: false,
+                code: 'MEDIA_ID_MISMATCH',
+                message: 'Provided mediaId does not match the specified Cloudinary publicId.',
+              },
+            };
+          }
+        }
+      } catch (err) {
+        logServerAdminDiagnostic({
+          route: '/api/media/visibility',
+          stage: 'firestore_media_verify',
+          code: 'MEDIA_VERIFY_LOOKUP_FAILED',
+          error: err,
+          extra: { mediaId },
+        });
+      }
+    }
+  }
+
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = signCloudinaryParams(
+    {
+      from_public_id: publicIdResult.publicId,
+      invalidate: 'true',
+      timestamp,
+      to_public_id: publicIdResult.publicId,
+      to_type: toType,
+      type: fromType,
+    },
+    cfg.apiSecret
+  );
+
+  let secureUrl: string | undefined;
+  try {
+    const form = new URLSearchParams({
+      from_public_id: publicIdResult.publicId,
+      to_public_id: publicIdResult.publicId,
+      type: fromType,
+      to_type: toType,
+      invalidate: 'true',
+      api_key: cfg.apiKey,
+      timestamp: String(timestamp),
+      signature,
+    });
+
+    const response = await fetch(
+      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/rename`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      }
+    );
+
+    const payload = (await response.json().catch(() => null)) as {
+      secure_url?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (!response.ok) {
+      logServerAdminDiagnostic({
+        route: '/api/media/visibility',
+        stage: 'cloudinary_rename',
+        code: 'CLOUDINARY_VISIBILITY_FAILED',
+        extra: { status: response.status, publicId: publicIdResult.publicId },
+      });
+      return {
+        statusCode: 502,
+        payload: {
+          ok: false,
+          code: 'CLOUDINARY_VISIBILITY_FAILED',
+          message: payload?.error?.message || 'Failed to update Cloudinary asset visibility.',
+        },
+      };
+    }
+
+    secureUrl = payload?.secure_url;
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/media/visibility',
+      stage: 'cloudinary_rename',
+      code: 'CLOUDINARY_REQUEST_ERROR',
+      error: err,
+    });
+    return {
+      statusCode: 502,
+      payload: {
+        ok: false,
+        code: 'CLOUDINARY_REQUEST_ERROR',
+        message: 'Failed to communicate with Cloudinary rename API.',
+      },
+    };
+  }
+
+  if (mediaId) {
+    const init = resolveAdminApp('/api/media/visibility');
+    if (init.ok) {
+      try {
+        const meta = getFirebaseServerMeta();
+        const firestore = getFirestoreForAdmin(init.app, meta.databaseId);
+        await firestore.doc(`media/${mediaId}`).update({
+          visibility: targetVisibility,
+          cloudinaryType: toType,
+          ...(secureUrl ? { url: secureUrl } : {}),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } catch (err) {
+        logServerAdminDiagnostic({
+          route: '/api/media/visibility',
+          stage: 'firestore_metadata_update',
+          code: 'MEDIA_METADATA_SYNC_FAILED',
+          error: err,
+          extra: { mediaId },
+        });
+      }
+    }
+  }
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      publicId: publicIdResult.publicId,
+      visibility: targetVisibility,
+      cloudinaryType: toType,
+      ...(secureUrl ? { url: secureUrl } : {}),
+      changed: true,
     },
   };
 }
@@ -200,13 +768,48 @@ export async function handleMediaSignedUrlRequest(
   authHeader: string | string[] | undefined,
   rawBody: unknown
 ): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
-  const authCheck = await verifyFirebaseBearerToken(authHeader);
-  if (authCheck.statusCode !== 200 || !authCheck.payload.ok) {
+  const authResult = await requireVerifiedAdmin(authHeader, {
+    route: '/api/media/signed-url',
+  });
+  if (!authResult.ok) {
+    return { statusCode: authResult.statusCode, payload: authResult.payload };
+  }
+
+  const body =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+  const publicIdResult = validatePublicId(body.publicId);
+  if (!publicIdResult.ok) {
     return {
-      statusCode: authCheck.statusCode,
-      payload: authCheck.payload as Record<string, unknown>,
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_PUBLIC_ID',
+        message: publicIdResult.message,
+      },
     };
   }
+
+  const formatRaw =
+    typeof body.format === 'string' ? body.format.trim().toLowerCase().replace(/^\./, '') : '';
+  if (formatRaw && !ALLOWED_FORMATS.has(formatRaw)) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_FORMAT',
+        message: `Unsupported format "${formatRaw}".`,
+      },
+    };
+  }
+
+  const resourceTypeRaw =
+    typeof body.resourceType === 'string' ? body.resourceType.trim().toLowerCase() : 'image';
+  const resourceType: 'image' | 'video' | 'raw' =
+    resourceTypeRaw === 'video' || resourceTypeRaw === 'raw' ? resourceTypeRaw : 'image';
+  const uploadTypeRaw =
+    typeof body.uploadType === 'string' ? body.uploadType.trim().toLowerCase() : 'authenticated';
+  const uploadType: CloudinaryUploadType =
+    uploadTypeRaw === 'upload' || uploadTypeRaw === 'private' ? uploadTypeRaw : 'authenticated';
 
   const cfg = inspectCloudinaryConfig();
   if (!cfg.configured) {
@@ -216,305 +819,53 @@ export async function handleMediaSignedUrlRequest(
         ok: false,
         code: 'CLOUDINARY_NOT_CONFIGURED',
         missingVars: cfg.missingVars,
-        message: `Cloudinary is not configured. Missing: ${cfg.missingVars.join(', ')}.`,
+        message: `Cloudinary is not configured on the server. Missing environment variable(s): ${cfg.missingVars.join(', ')}.`,
       },
     };
   }
 
-  const bodyObj =
-    rawBody && typeof rawBody === 'object'
-      ? (rawBody as Record<string, unknown>)
-      : {};
-  const publicId = typeof bodyObj.publicId === 'string' ? bodyObj.publicId.trim() : '';
-  const type =
-    bodyObj.type === 'private' || bodyObj.type === 'authenticated'
-      ? bodyObj.type
-      : 'upload';
-  const format = typeof bodyObj.format === 'string' ? bodyObj.format.trim() : '';
-  const version =
-    typeof bodyObj.version === 'string' || typeof bodyObj.version === 'number'
-      ? bodyObj.version
-      : undefined;
+  const ttlSecondsRaw =
+    typeof body.ttlSeconds === 'number' && Number.isFinite(body.ttlSeconds)
+      ? Math.floor(body.ttlSeconds)
+      : 300;
+  const ttlSeconds = Math.min(Math.max(ttlSecondsRaw, 60), 3600);
+  const expiresAt = Math.floor(Date.now() / 1000) + ttlSeconds;
 
-  if (!isValidCloudinaryPublicId(publicId)) {
-    return {
-      statusCode: 400,
-      payload: { ok: false, message: 'Invalid Cloudinary public ID.' },
-    };
-  }
+  const signatureParams: Record<string, string | number> = {
+    expires_at: expiresAt,
+    public_id: publicIdResult.publicId,
+    timestamp: Math.floor(Date.now() / 1000),
+    type: uploadType,
+    ...(formatRaw ? { format: formatRaw } : {}),
+  };
+  const signature = signCloudinaryParams(signatureParams, cfg.apiSecret);
 
-  const url = buildSignedDeliveryUrl({
-    cloudName: cfg.cloudName,
-    apiSecret: cfg.apiSecret,
-    publicId,
-    format,
-    type,
-    version,
+  const queryParams = new URLSearchParams({
+    public_id: publicIdResult.publicId,
+    type: uploadType,
+    api_key: cfg.apiKey,
+    timestamp: String(signatureParams.timestamp),
+    expires_at: String(expiresAt),
+    signature,
+    ...(formatRaw ? { format: formatRaw } : {}),
   });
+
+  /* Return a short-lived signed download URL generated via Cloudinary secret (never exposing secret itself) */
+  const signedUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/download?${queryParams.toString()}`;
+
+  /* Ensure helper symbol is retained cleanly without unused warnings */
+  void buildBasicAuthHeader;
 
   return {
     statusCode: 200,
-    payload: { ok: true, url, publicId, type },
+    payload: {
+      ok: true,
+      signedUrl,
+      expiresAt,
+      ttlSeconds,
+      publicId: publicIdResult.publicId,
+      resourceType,
+      uploadType,
+    },
   };
-}
-
-export async function handleMediaVisibilityRequest(
-  authHeader: string | string[] | undefined,
-  rawBody: unknown
-): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
-  const authCheck = await verifyFirebaseBearerToken(authHeader);
-  if (authCheck.statusCode !== 200 || !authCheck.payload.ok) {
-    return {
-      statusCode: authCheck.statusCode,
-      payload: authCheck.payload as Record<string, unknown>,
-    };
-  }
-
-  const cfg = inspectCloudinaryConfig();
-  if (!cfg.configured) {
-    return {
-      statusCode: 503,
-      payload: {
-        ok: false,
-        code: 'CLOUDINARY_NOT_CONFIGURED',
-        missingVars: cfg.missingVars,
-        message: `Cloudinary is not configured. Missing: ${cfg.missingVars.join(', ')}.`,
-      },
-    };
-  }
-
-  const bodyObj =
-    rawBody && typeof rawBody === 'object'
-      ? (rawBody as Record<string, unknown>)
-      : {};
-  const publicId = typeof bodyObj.publicId === 'string' ? bodyObj.publicId.trim() : '';
-  const fromType =
-    bodyObj.fromType === 'private' || bodyObj.fromType === 'authenticated'
-      ? bodyObj.fromType
-      : 'upload';
-  const toVisibility = bodyObj.toVisibility === 'draft' ? 'draft' : 'published';
-  const toType = toVisibility === 'draft' ? 'private' : 'upload';
-  const folder = sanitizeSegment(
-    typeof bodyObj.folder === 'string' ? bodyObj.folder : 'general'
-  );
-  const format = typeof bodyObj.format === 'string' ? bodyObj.format.trim() : '';
-
-  if (!isValidCloudinaryPublicId(publicId)) {
-    return {
-      statusCode: 400,
-      payload: { ok: false, message: 'Invalid Cloudinary public ID.' },
-    };
-  }
-
-  const fileSlug = publicId.split('/').pop() || 'asset';
-  const toPublicId = `${CLOUDINARY_ROOT_PREFIX}/${toVisibility}/${folder}/${fileSlug}`;
-
-  if (toPublicId === publicId && fromType === toType) {
-    return {
-      statusCode: 200,
-      payload: {
-        ok: true,
-        publicId,
-        type: toType,
-        visibility: toVisibility,
-        url: buildSignedDeliveryUrl({
-          cloudName: cfg.cloudName,
-          apiSecret: cfg.apiSecret,
-          publicId,
-          format,
-          type: toType,
-        }),
-      },
-    };
-  }
-
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signParams = {
-    from_public_id: publicId,
-    invalidate: 'true',
-    overwrite: 'true',
-    timestamp,
-    to_public_id: toPublicId,
-    to_type: toType,
-    type: fromType,
-  };
-  const signature = signCloudinaryParams(signParams, cfg.apiSecret);
-
-  const form = new URLSearchParams({
-    ...Object.fromEntries(
-      Object.entries(signParams).map(([k, v]) => [k, String(v)])
-    ),
-    api_key: cfg.apiKey,
-    signature,
-  });
-
-  try {
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(
-        cfg.cloudName
-      )}/image/rename`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      }
-    );
-    const data = (await res.json().catch(() => null)) as {
-      public_id?: string;
-      secure_url?: string;
-      version?: number;
-      format?: string;
-      type?: string;
-      error?: { message?: string };
-    } | null;
-
-    if (!res.ok || !data?.public_id) {
-      return {
-        statusCode: 502,
-        payload: {
-          ok: false,
-          message:
-            data?.error?.message ||
-            'Cloudinary failed to update media visibility.',
-        },
-      };
-    }
-
-    const nextUrl = buildSignedDeliveryUrl({
-      cloudName: cfg.cloudName,
-      apiSecret: cfg.apiSecret,
-      publicId: data.public_id,
-      format: data.format || format,
-      type: toType,
-      version: data.version,
-    });
-
-    return {
-      statusCode: 200,
-      payload: {
-        ok: true,
-        publicId: data.public_id,
-        type: toType,
-        visibility: toVisibility,
-        url: nextUrl,
-        format: data.format || format,
-      },
-    };
-  } catch {
-    return {
-      statusCode: 502,
-      payload: {
-        ok: false,
-        message: 'Network error while communicating with Cloudinary.',
-      },
-    };
-  }
-}
-
-export async function handleMediaDeleteRequest(
-  authHeader: string | string[] | undefined,
-  rawBody: unknown
-): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
-  const authCheck = await verifyFirebaseBearerToken(authHeader);
-  if (authCheck.statusCode !== 200 || !authCheck.payload.ok) {
-    return {
-      statusCode: authCheck.statusCode,
-      payload: authCheck.payload as Record<string, unknown>,
-    };
-  }
-
-  const cfg = inspectCloudinaryConfig();
-  if (!cfg.configured) {
-    return {
-      statusCode: 503,
-      payload: {
-        ok: false,
-        code: 'CLOUDINARY_NOT_CONFIGURED',
-        missingVars: cfg.missingVars,
-        message: `Cloudinary is not configured. Missing server env vars: ${cfg.missingVars.join(', ')}.`,
-      },
-    };
-  }
-
-  const bodyObj =
-    rawBody && typeof rawBody === 'object'
-      ? (rawBody as Record<string, unknown>)
-      : {};
-  const publicId = typeof bodyObj.publicId === 'string' ? bodyObj.publicId.trim() : '';
-  const type =
-    bodyObj.type === 'private' || bodyObj.type === 'authenticated'
-      ? bodyObj.type
-      : 'upload';
-
-  if (!isValidCloudinaryPublicId(publicId)) {
-    return {
-      statusCode: 400,
-      payload: {
-        ok: false,
-        message: 'Invalid Cloudinary public ID. Only Brand Yatra CMS assets can be deleted.',
-      },
-    };
-  }
-
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signParams = {
-    invalidate: 'true',
-    public_id: publicId,
-    timestamp,
-    type,
-  };
-  const signature = signCloudinaryParams(signParams, cfg.apiSecret);
-
-  const form = new URLSearchParams({
-    ...Object.fromEntries(
-      Object.entries(signParams).map(([k, v]) => [k, String(v)])
-    ),
-    api_key: cfg.apiKey,
-    signature,
-  });
-
-  try {
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(
-        cfg.cloudName
-      )}/image/destroy`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      }
-    );
-    const data = (await res.json().catch(() => null)) as {
-      result?: string;
-      error?: { message?: string };
-    } | null;
-
-    if (!res.ok) {
-      return {
-        statusCode: 502,
-        payload: {
-          ok: false,
-          message:
-            data?.error?.message || 'Failed to delete asset from Cloudinary.',
-        },
-      };
-    }
-
-    return {
-      statusCode: 200,
-      payload: {
-        ok: true,
-        result: data?.result || 'ok',
-        publicId,
-      },
-    };
-  } catch {
-    return {
-      statusCode: 502,
-      payload: {
-        ok: false,
-        message: 'Network error while deleting asset from Cloudinary.',
-      },
-    };
-  }
 }

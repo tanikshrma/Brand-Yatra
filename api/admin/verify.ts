@@ -1,4 +1,7 @@
-import { verifyFirebaseBearerToken } from '../../src/server/shared.ts';
+import {
+  logServerAdminDiagnostic,
+  verifyFirebaseBearerToken,
+} from '../../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -17,10 +20,31 @@ export default async function handler(
 ) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false, message: 'Method not allowed' });
+    res.status(405).json({
+      ok: false,
+      code: 'METHOD_NOT_ALLOWED',
+      message: 'Method not allowed',
+    });
     return;
   }
 
-  const result = await verifyFirebaseBearerToken(req.headers.authorization);
-  res.status(result.statusCode).json(result.payload);
+  try {
+    const authHeader =
+      req.headers.authorization ?? req.headers.Authorization;
+    const result = await verifyFirebaseBearerToken(authHeader);
+    res.status(result.statusCode).json(result.payload);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'handler_exception',
+      code: 'UNHANDLED_VERIFY_ERROR',
+      error: err,
+    });
+    res.status(500).json({
+      ok: false,
+      code: 'UNHANDLED_VERIFY_ERROR',
+      message:
+        'Unexpected server error while verifying administrator permissions. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+    });
+  }
 }

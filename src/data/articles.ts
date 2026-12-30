@@ -17,7 +17,7 @@ export type ArticleFilterCategory =
   | 'SOCIAL MEDIA'
   | 'DESIGN & CREATIVE';
 
-export type ArticleStatus = 'published' | 'draft';
+export type ArticleStatus = 'published' | 'draft' | 'scheduled';
 
 export interface ArticleAuthor {
   name: string;

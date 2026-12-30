@@ -7,6 +7,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   onAuthStateChanged,
   sendEmailVerification,
@@ -16,8 +18,6 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   DEFAULT_ARTICLES,
   DEFAULT_CLIENTS,
@@ -26,650 +26,447 @@ import {
   DEFAULT_SITE_CONFIG,
 } from '../cms/defaults';
 import {
-  fetchPublicCmsContent,
-  resolveOrActivateAdminProfile,
-  syncAdminClaimsOnServer,
-} from '../cms/service';
+  clearPublicCmsCache,
+  fetchPublicCmsBundle,
+  getAdminProfileByUid,
+} from '../cms/repository';
 import type {
+  AdminRole,
   AdminUserRecord,
   CmsArticleRecord,
   CmsClientRecord,
   CmsProjectRecord,
   CmsServiceRecord,
   SiteConfigBundle,
+  TestimonialRecord,
 } from '../cms/types';
 import {
   auth,
   googleProvider,
   isFirebaseConfigured,
   requireFirebaseAuth,
-  testConnection,
 } from '../lib/firebase';
 
 gsap.registerPlugin(ScrollTrigger);
 
-interface CmsContextValue {
+interface AdminVerifyResponse {
+  ok: boolean;
+  code?: string;
+  uid?: string;
+  email?: string;
+  emailVerified?: boolean;
+  role?: string;
+  claimsVerified?: boolean;
+  adminVerified?: boolean;
+  needsBootstrap?: boolean;
+  message?: string;
+}
+
+export interface CmsContextValue {
+  /* Backward-compatible public CMS fields (always populated immediately from defaults) */
   siteConfig: SiteConfigBundle;
   services: CmsServiceRecord[];
   projects: CmsProjectRecord[];
   clients: CmsClientRecord[];
   articles: CmsArticleRecord[];
-  cmsLoaded: boolean;
-  isMigrated: boolean;
-  migratedCount: number;
-  refreshPublicContent: () => Promise<void>;
 
-  /* Admin Auth State */
+  /* Extended Phase 3 public fields */
+  testimonials: TestimonialRecord[];
+  cmsLoaded: boolean;
+  refreshPublicContent: (options?: { bypassCache?: boolean }) => Promise<void>;
+
+  /* Verified Firebase Auth & RBAC state (server-verified; never trust client-side role alone) */
   firebaseUser: User | null;
   adminProfile: AdminUserRecord | null;
+  verifiedRole: AdminRole | null;
   authReady: boolean;
   authChecking: boolean;
   authDenialReason: string | null;
+  authDenialCode: string | null;
   needsEmailVerification: boolean;
+  needsBootstrap: boolean;
   isAdmin: boolean;
   isSuperAdmin: boolean;
   loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   sendAdminPasswordReset: (email: string) => Promise<void>;
   sendAdminVerificationEmail: () => Promise<void>;
-  checkEmailVerificationAndRefresh: () => Promise<{
-    verified: boolean;
-    authorized: boolean;
-    message: string;
-  }>;
-  logout: () => Promise<void>;
+  checkEmailVerificationAndRefresh: () => Promise<boolean>;
+  runSuperAdminBootstrap: () => Promise<{ ok: boolean; message: string }>;
   refreshAdminSession: () => Promise<void>;
+  logout: () => Promise<void>;
 }
 
 const CmsContext = createContext<CmsContextValue | null>(null);
 
-function mergeSiteConfig(partial: Partial<SiteConfigBundle>): SiteConfigBundle {
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function deepMergeWithDefaults<T>(defaults: T, override: unknown): T {
+  if (!isPlainObject(defaults) || !isPlainObject(override)) {
+    return (override !== undefined ? override : defaults) as T;
+  }
+  const result: Record<string, unknown> = { ...defaults };
+  for (const [key, val] of Object.entries(override)) {
+    if (val === undefined) continue;
+    const baseVal = (defaults as Record<string, unknown>)[key];
+    if (isPlainObject(baseVal) && isPlainObject(val)) {
+      result[key] = deepMergeWithDefaults(baseVal, val);
+    } else {
+      result[key] = val;
+    }
+  }
+  return result as T;
+}
+
+export function mergeSiteConfig(
+  defaults: SiteConfigBundle,
+  overrides: Partial<SiteConfigBundle> | undefined
+): SiteConfigBundle {
+  if (!overrides) return defaults;
   return {
-    global: partial.global
-      ? {
-          ...DEFAULT_SITE_CONFIG.global,
-          ...partial.global,
-          contact: {
-            ...DEFAULT_SITE_CONFIG.global.contact,
-            ...(partial.global.contact || {}),
-          },
-          socials: {
-            ...DEFAULT_SITE_CONFIG.global.socials,
-            ...(partial.global.socials || {}),
-          },
-        }
-      : DEFAULT_SITE_CONFIG.global,
-    homepage: partial.homepage
-      ? {
-          ...DEFAULT_SITE_CONFIG.homepage,
-          ...partial.homepage,
-          sectionVisibility: {
-            ...DEFAULT_SITE_CONFIG.homepage.sectionVisibility,
-            ...(partial.homepage.sectionVisibility || {}),
-          },
-          hero: {
-            ...DEFAULT_SITE_CONFIG.homepage.hero,
-            ...(partial.homepage.hero || {}),
-          },
-          about: {
-            ...DEFAULT_SITE_CONFIG.homepage.about,
-            ...(partial.homepage.about || {}),
-          },
-          clients: {
-            ...DEFAULT_SITE_CONFIG.homepage.clients,
-            ...(partial.homepage.clients || {}),
-          },
-          servicesSection: {
-            ...DEFAULT_SITE_CONFIG.homepage.servicesSection,
-            ...(partial.homepage.servicesSection || {}),
-          },
-          workSection: {
-            ...DEFAULT_SITE_CONFIG.homepage.workSection,
-            ...(partial.homepage.workSection || {}),
-          },
-          processSection: {
-            ...DEFAULT_SITE_CONFIG.homepage.processSection,
-            ...(partial.homepage.processSection || {}),
-          },
-          whySection: {
-            ...DEFAULT_SITE_CONFIG.homepage.whySection,
-            ...(partial.homepage.whySection || {}),
-          },
-          insightsSection: {
-            ...DEFAULT_SITE_CONFIG.homepage.insightsSection,
-            ...(partial.homepage.insightsSection || {}),
-          },
-          ctaSection: {
-            ...DEFAULT_SITE_CONFIG.homepage.ctaSection,
-            ...(partial.homepage.ctaSection || {}),
-          },
-        }
-      : DEFAULT_SITE_CONFIG.homepage,
-    about: partial.about
-      ? { ...DEFAULT_SITE_CONFIG.about, ...partial.about }
-      : DEFAULT_SITE_CONFIG.about,
-    process: partial.process
-      ? { ...DEFAULT_SITE_CONFIG.process, ...partial.process }
-      : DEFAULT_SITE_CONFIG.process,
-    navigation: partial.navigation
-      ? {
-          headerItems:
-            partial.navigation.headerItems?.length > 0
-              ? partial.navigation.headerItems
-              : DEFAULT_SITE_CONFIG.navigation.headerItems,
-          footerQuickLinks:
-            partial.navigation.footerQuickLinks?.length > 0
-              ? partial.navigation.footerQuickLinks
-              : DEFAULT_SITE_CONFIG.navigation.footerQuickLinks,
-        }
-      : DEFAULT_SITE_CONFIG.navigation,
-    seo: partial.seo
-      ? {
-          defaultOgImage:
-            partial.seo.defaultOgImage || DEFAULT_SITE_CONFIG.seo.defaultOgImage,
-          routes: {
-            ...DEFAULT_SITE_CONFIG.seo.routes,
-            ...(partial.seo.routes || {}),
-          },
-        }
-      : DEFAULT_SITE_CONFIG.seo,
-    legal: partial.legal
-      ? { ...DEFAULT_SITE_CONFIG.legal, ...partial.legal }
-      : DEFAULT_SITE_CONFIG.legal,
+    global: deepMergeWithDefaults(defaults.global, overrides.global),
+    homepage: deepMergeWithDefaults(defaults.homepage, overrides.homepage),
+    about: deepMergeWithDefaults(defaults.about, overrides.about),
+    process: deepMergeWithDefaults(defaults.process, overrides.process),
+    navigation: deepMergeWithDefaults(defaults.navigation, overrides.navigation),
+    seo: deepMergeWithDefaults(defaults.seo, overrides.seo),
+    legal: deepMergeWithDefaults(defaults.legal, overrides.legal),
   };
 }
 
-export function formatFirebaseAuthError(error: unknown): string {
-  const code =
-    error && typeof error === 'object' && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : '';
-  const msg = error instanceof Error ? error.message : String(error || '');
-
-  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-    return 'Sign-in popup was closed before completing authentication.';
-  }
-  if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is not yet enabled in Firebase Console (Authentication -> Sign-in method). You can use Google Sign-In immediately or enable Email/Password in Firebase Console.';
-  }
-  if (
-    code === 'auth/invalid-credential' ||
-    code === 'auth/wrong-password' ||
-    code === 'auth/user-not-found'
-  ) {
-    return 'Invalid email or password. Please verify your credentials.';
-  }
-  if (code === 'auth/too-many-requests') {
-    return 'Too many attempts. Please wait a few minutes before trying again.';
-  }
-  if (code === 'auth/unauthorized-domain') {
-    return 'This domain is not authorized in Firebase Authentication -> Settings -> Authorized domains.';
-  }
-  if (
-    code === 'auth/unauthorized-continue-uri' ||
-    code === 'auth/invalid-continue-uri'
-  ) {
-    return 'The verification redirect URL domain is not authorized in Firebase Authentication -> Settings -> Authorized domains.';
-  }
-  if (code === 'auth/network-request-failed') {
-    return 'Network error while contacting Firebase Authentication. Please check your connection and try again.';
-  }
-  if (code === 'auth/user-disabled') {
-    return 'This administrator account has been disabled in Firebase Authentication.';
-  }
-  return msg || 'Authentication failed. Please try again.';
-}
-
-function getVerificationRedirectUrl(): string {
-  if (typeof window !== 'undefined' && window.location?.origin) {
-    return `${window.location.origin}/admin`;
-  }
-  return 'http://localhost:3000/admin';
-}
-
-async function verifyAdminPermissionsOnBackend(idToken: string): Promise<{
-  ok: boolean;
-  role?: string;
-  claimsVerified?: boolean;
-  needsBootstrap?: boolean;
-  message: string;
-}> {
-  try {
-    const res = await fetch('/api/admin/verify', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
+function scheduleScrollTriggerRefresh(): void {
+  if (typeof window === 'undefined') return;
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
+      try {
+        ScrollTrigger.refresh();
+      } catch {
+        /* Ignore refresh errors during unmount */
+      }
     });
-    const payload = (await res.json().catch(() => null)) as
-      | {
-          ok?: boolean;
-          role?: string;
-          claimsVerified?: boolean;
-          needsBootstrap?: boolean;
-          message?: string;
-        }
-      | null;
-
-    if (!res.ok || !payload?.ok) {
-      return {
-        ok: false,
-        needsBootstrap: Boolean(payload?.needsBootstrap),
-        message:
-          payload?.message ||
-          `Backend administrator verification failed (HTTP ${res.status}).`,
-      };
-    }
-
-    return {
-      ok: true,
-      role: payload.role,
-      claimsVerified: Boolean(payload.claimsVerified),
-      message: payload.message || 'Administrator permissions verified.',
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      message:
-        err instanceof Error
-          ? `Unable to verify administrator permissions on the backend: ${err.message}`
-          : 'Unable to verify administrator permissions on the backend.',
-    };
-  }
+  });
 }
 
-async function runServerBootstrap(idToken: string): Promise<{
-  ok: boolean;
-  message: string;
-}> {
-  try {
-    const res = await fetch('/api/admin/bootstrap', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/json',
-      },
-    });
-    const payload = (await res.json().catch(() => null)) as
-      | { ok?: boolean; message?: string }
-      | null;
-    if (!res.ok || !payload?.ok) {
-      return {
+async function callAdminVerifyEndpoint(
+  user: User,
+  forceRefresh = false
+): Promise<{ status: number; data: AdminVerifyResponse }> {
+  const token = await user.getIdToken(forceRefresh);
+  const res = await fetch('/api/admin/verify', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+  });
+  const data = (await res.json().catch(() => null)) as AdminVerifyResponse | null;
+  if (!data) {
+    return {
+      status: res.status,
+      data: {
         ok: false,
-        message:
-          payload?.message ||
-          `Bootstrap failed (HTTP ${res.status}).`,
-      };
-    }
-    return {
-      ok: true,
-      message: payload.message || 'Bootstrap super admin claims assigned.',
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      message:
-        err instanceof Error
-          ? err.message
-          : 'Unable to reach /api/admin/bootstrap.',
+        code: 'VERIFY_PARSE_ERROR',
+        message: `Backend administrator verification failed (HTTP ${res.status}).`,
+      },
     };
   }
+  return { status: res.status, data };
 }
 
 export function CmsProvider({ children }: { children: ReactNode }) {
+  /* Public CMS state — immediately initialized with static defaults (zero layout shift) */
   const [siteConfig, setSiteConfig] = useState<SiteConfigBundle>(DEFAULT_SITE_CONFIG);
   const [services, setServices] = useState<CmsServiceRecord[]>(DEFAULT_SERVICES);
   const [projects, setProjects] = useState<CmsProjectRecord[]>(DEFAULT_PROJECTS);
   const [clients, setClients] = useState<CmsClientRecord[]>(DEFAULT_CLIENTS);
   const [articles, setArticles] = useState<CmsArticleRecord[]>(DEFAULT_ARTICLES);
+  const [testimonials, setTestimonials] = useState<TestimonialRecord[]>([]);
   const [cmsLoaded, setCmsLoaded] = useState(false);
-  const [migratedCount, setMigratedCount] = useState(0);
 
+  /* Auth & RBAC state — verified strictly via server-side /api/admin/verify */
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [adminProfile, setAdminProfile] = useState<AdminUserRecord | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authChecking, setAuthChecking] = useState(true);
+  const [verifiedRole, setVerifiedRole] = useState<AdminRole | null>(null);
+  const [authReady, setAuthReady] = useState(!isFirebaseConfigured);
+  const [authChecking, setAuthChecking] = useState(false);
   const [authDenialReason, setAuthDenialReason] = useState<string | null>(null);
+  const [authDenialCode, setAuthDenialCode] = useState<string | null>(null);
   const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
+  const [needsBootstrap, setNeedsBootstrap] = useState(false);
 
-  const refreshPublicContent = useCallback(async () => {
-    if (!isFirebaseConfigured) {
-      setCmsLoaded(true);
-      return;
-    }
-
-    try {
-      await testConnection();
-      const bundle = await fetchPublicCmsContent();
-      if (bundle.publicReadDenied) {
-        console.warn(
-          'Public Firestore reads are currently denied on this project. Publish /firestore.rules in Firebase Console to load live CMS content; using default content in the meantime.'
-        );
-      }
-      setMigratedCount(bundle.migratedCount);
-
-      if (Object.keys(bundle.siteConfig).length > 0) {
-        setSiteConfig(mergeSiteConfig(bundle.siteConfig));
-      } else {
-        setSiteConfig(DEFAULT_SITE_CONFIG);
+  const refreshPublicContent = useCallback(
+    async (options?: { bypassCache?: boolean }) => {
+      if (!isFirebaseConfigured) {
+        setCmsLoaded(true);
+        return;
       }
 
-      if (bundle.services && bundle.services.length > 0) {
-        setServices(bundle.services);
-      } else {
-        setServices(DEFAULT_SERVICES);
+      if (options?.bypassCache) {
+        clearPublicCmsCache();
       }
-
-      if (bundle.projects && bundle.projects.length > 0) {
-        setProjects(bundle.projects);
-      } else {
-        setProjects(DEFAULT_PROJECTS);
-      }
-
-      if (bundle.clients && bundle.clients.length > 0) {
-        setClients(bundle.clients);
-      } else {
-        setClients(DEFAULT_CLIENTS);
-      }
-
-      if (bundle.articles && bundle.articles.length > 0) {
-        setArticles(bundle.articles);
-      } else {
-        setArticles(DEFAULT_ARTICLES);
-      }
-
-      if (typeof window !== 'undefined') {
-        window.requestAnimationFrame(() => {
-          ScrollTrigger.refresh();
-        });
-      }
-    } catch (err) {
-      console.error('Failed to load live Firestore CMS content, keeping defaults:', err);
-    } finally {
-      setCmsLoaded(true);
-    }
-  }, []);
-
-  const verifyAndLoadAdmin = useCallback(
-    async (
-      user: User | null,
-      options?: { forceTokenRefresh?: boolean }
-    ): Promise<{ verified: boolean; authorized: boolean; message: string }> => {
-      setAuthChecking(true);
-      setAuthDenialReason(null);
-
-      if (!user) {
-        setNeedsEmailVerification(false);
-        setAdminProfile(null);
-        setAuthChecking(false);
-        setAuthReady(true);
-        return { verified: false, authorized: false, message: 'No signed-in user.' };
-      }
-
-      if (!user.email) {
-        setNeedsEmailVerification(false);
-        setAdminProfile(null);
-        const msg =
-          'No email address is attached to this Firebase account. Please sign in with an authorized administrator email.';
-        setAuthDenialReason(msg);
-        setAuthChecking(false);
-        setAuthReady(true);
-        return { verified: false, authorized: false, message: msg };
-      }
-
-      if (!user.emailVerified) {
-        setNeedsEmailVerification(true);
-        setAdminProfile(null);
-        setAuthDenialReason(null);
-        setAuthChecking(false);
-        setAuthReady(true);
-        return {
-          verified: false,
-          authorized: false,
-          message:
-            'Your email address must be verified before accessing the Brand Yatra CMS.',
-        };
-      }
-
-      setNeedsEmailVerification(false);
 
       try {
-        let activeToken = await user.getIdToken(Boolean(options?.forceTokenRefresh));
-        let backendCheck = await verifyAdminPermissionsOnBackend(activeToken);
-
-        if (!backendCheck.ok && backendCheck.needsBootstrap) {
-          const bootResult = await runServerBootstrap(activeToken);
-          if (!bootResult.ok) {
-            setAdminProfile(null);
-            setAuthDenialReason(bootResult.message);
-            return {
-              verified: true,
-              authorized: false,
-              message: bootResult.message,
-            };
-          }
-          activeToken = await user.getIdToken(true);
-          backendCheck = await verifyAdminPermissionsOnBackend(activeToken);
-        }
-
-        /* Support newly invited admins claiming their invite before custom claims exist */
-        if (!backendCheck.ok) {
-          const invitedProfile = await resolveOrActivateAdminProfile({
-            uid: user.uid,
-            email: user.email,
-            displayName: user.displayName,
-            emailVerified: user.emailVerified,
-          }).catch(() => null);
-
-          if (invitedProfile && invitedProfile.active) {
-            const syncResult = await syncAdminClaimsOnServer(activeToken);
-            if (syncResult.ok) {
-              activeToken = await user.getIdToken(true);
-              backendCheck = await verifyAdminPermissionsOnBackend(activeToken);
-            }
-          }
-        }
-
-        if (!backendCheck.ok) {
-          setAdminProfile(null);
-          setAuthDenialReason(backendCheck.message);
-          return {
-            verified: true,
-            authorized: false,
-            message: backendCheck.message,
-          };
-        }
-
-        const profile = await resolveOrActivateAdminProfile({
-          uid: user.uid,
-          email: user.email,
-          displayName: user.displayName,
-          emailVerified: user.emailVerified,
+        const bundle = await fetchPublicCmsBundle({
+          bypassCache: options?.bypassCache,
         });
 
-        if (!profile) {
-          setAdminProfile(null);
-          const msg = `Signed in as ${user.email}, which does not have an active administrator record.`;
-          setAuthDenialReason(msg);
-          return { verified: true, authorized: false, message: msg };
+        let updated = false;
+        if (Object.keys(bundle.siteConfig).length > 0) {
+          setSiteConfig(mergeSiteConfig(DEFAULT_SITE_CONFIG, bundle.siteConfig));
+          updated = true;
+        }
+        if (bundle.services && bundle.services.length > 0) {
+          setServices(bundle.services);
+          updated = true;
+        }
+        if (bundle.projects && bundle.projects.length > 0) {
+          setProjects(bundle.projects);
+          updated = true;
+        }
+        if (bundle.clients && bundle.clients.length > 0) {
+          setClients(bundle.clients);
+          updated = true;
+        }
+        if (bundle.articles && bundle.articles.length > 0) {
+          setArticles(bundle.articles);
+          updated = true;
+        }
+        if (bundle.testimonials && bundle.testimonials.length > 0) {
+          setTestimonials(bundle.testimonials);
+          updated = true;
         }
 
-        setAdminProfile(profile);
-        setAuthDenialReason(null);
-
-        if (
-          typeof window !== 'undefined' &&
-          (window.location.pathname !== '/admin' || window.location.search.length > 0) &&
-          window.location.pathname.startsWith('/admin')
-        ) {
-          window.history.replaceState({}, '', '/admin');
+        if (updated) {
+          scheduleScrollTriggerRefresh();
         }
-
-        return {
-          verified: true,
-          authorized: true,
-          message: 'Email verified and administrator access granted.',
-        };
-      } catch (err) {
-        setAdminProfile(null);
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Unable to verify administrator privileges.';
-        setAuthDenialReason(msg);
-        return { verified: true, authorized: false, message: msg };
+      } catch {
+        /* Gracefully retain static defaults if Firestore is unreachable or unseeded */
       } finally {
-        setAuthChecking(false);
-        setAuthReady(true);
+        setCmsLoaded(true);
       }
     },
     []
   );
 
   useEffect(() => {
-    refreshPublicContent();
+    void refreshPublicContent();
   }, [refreshPublicContent]);
+
+  const clearAdminSession = useCallback(() => {
+    setAdminProfile(null);
+    setVerifiedRole(null);
+    setAuthDenialReason(null);
+    setAuthDenialCode(null);
+    setNeedsEmailVerification(false);
+    setNeedsBootstrap(false);
+  }, []);
+
+  const verifyUserSession = useCallback(
+    async (user: User | null, options?: { forceTokenRefresh?: boolean }) => {
+      if (!user) {
+        clearAdminSession();
+        setAuthChecking(false);
+        setAuthReady(true);
+        return;
+      }
+
+      setAuthChecking(true);
+      setAuthDenialReason(null);
+      setAuthDenialCode(null);
+      setNeedsBootstrap(false);
+
+      if (!user.emailVerified) {
+        setAdminProfile(null);
+        setVerifiedRole(null);
+        setNeedsEmailVerification(true);
+        setAuthDenialCode('EMAIL_UNVERIFIED');
+        setAuthDenialReason(
+          'Please verify your email address before accessing administrator features.'
+        );
+        setAuthChecking(false);
+        setAuthReady(true);
+        return;
+      }
+
+      setNeedsEmailVerification(false);
+
+      try {
+        const { status, data } = await callAdminVerifyEndpoint(
+          user,
+          Boolean(options?.forceTokenRefresh)
+        );
+
+        if (status === 200 && data.ok && (data.role === 'super_admin' || data.role === 'editor')) {
+          setVerifiedRole(data.role);
+          setAuthDenialCode(null);
+          setAuthDenialReason(null);
+          setNeedsBootstrap(false);
+
+          try {
+            const profile = await getAdminProfileByUid(user.uid);
+            if (profile && profile.active) {
+              setAdminProfile({ ...profile, role: data.role });
+            } else {
+              setAdminProfile({
+                uid: user.uid,
+                email: (user.email || '').toLowerCase(),
+                displayName: user.displayName || 'Brand Yatra Administrator',
+                role: data.role,
+                active: true,
+                createdAtMs: 0,
+                updatedAtMs: 0,
+              });
+            }
+          } catch {
+            /* Keep server-verified role even if direct Firestore self-read is restricted */
+            setAdminProfile({
+              uid: user.uid,
+              email: (user.email || '').toLowerCase(),
+              displayName: user.displayName || 'Brand Yatra Administrator',
+              role: data.role,
+              active: true,
+              createdAtMs: 0,
+              updatedAtMs: 0,
+            });
+          }
+        } else {
+          setAdminProfile(null);
+          setVerifiedRole(null);
+          setAuthDenialCode(data.code || 'ADMIN_NOT_AUTHORIZED');
+          setAuthDenialReason(
+            data.message || 'Signed-in account is not authorized to access the CMS.'
+          );
+          setNeedsBootstrap(Boolean(data.needsBootstrap));
+        }
+      } catch (err) {
+        setAdminProfile(null);
+        setVerifiedRole(null);
+        setAuthDenialCode('VERIFY_NETWORK_ERROR');
+        setAuthDenialReason(
+          err instanceof Error
+            ? err.message
+            : 'Unable to verify administrator status with the server.'
+        );
+      } finally {
+        setAuthChecking(false);
+        setAuthReady(true);
+      }
+    },
+    [clearAdminSession]
+  );
 
   useEffect(() => {
     if (!isFirebaseConfigured || !auth) {
-      setAuthChecking(false);
       setAuthReady(true);
       return;
     }
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
-      void verifyAndLoadAdmin(user);
+      void verifyUserSession(user);
     });
 
     return () => unsubscribe();
-  }, [verifyAndLoadAdmin]);
+  }, [verifyUserSession]);
 
   const loginWithGoogle = useCallback(async () => {
-    try {
-      await signInWithPopup(requireFirebaseAuth(), googleProvider);
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
-    }
-  }, []);
+    const authInstance = requireFirebaseAuth();
+    const credential = await signInWithPopup(authInstance, googleProvider);
+    setFirebaseUser(credential.user);
+    await verifyUserSession(credential.user, { forceTokenRefresh: true });
+  }, [verifyUserSession]);
 
-  const loginWithEmail = useCallback(async (email: string, password: string) => {
-    try {
-      await signInWithEmailAndPassword(
-        requireFirebaseAuth(),
+  const loginWithEmail = useCallback(
+    async (email: string, password: string) => {
+      const authInstance = requireFirebaseAuth();
+      const credential = await signInWithEmailAndPassword(
+        authInstance,
         email.trim(),
         password
       );
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
-    }
-  }, []);
+      setFirebaseUser(credential.user);
+      await verifyUserSession(credential.user, { forceTokenRefresh: true });
+    },
+    [verifyUserSession]
+  );
 
   const sendAdminPasswordReset = useCallback(async (email: string) => {
-    try {
-      await sendPasswordResetEmail(requireFirebaseAuth(), email.trim());
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
-    }
+    const authInstance = requireFirebaseAuth();
+    await sendPasswordResetEmail(authInstance, email.trim());
   }, []);
 
   const sendAdminVerificationEmail = useCallback(async () => {
-    const clientAuth = requireFirebaseAuth();
-    const currentUser = clientAuth.currentUser;
-    if (!currentUser) {
-      throw new Error('No authenticated user session found. Please sign in again.');
+    const authInstance = requireFirebaseAuth();
+    if (!authInstance.currentUser) {
+      throw new Error('No signed-in user to verify.');
     }
-    if (currentUser.emailVerified) {
-      return;
-    }
-    try {
-      await sendEmailVerification(currentUser, {
-        url: getVerificationRedirectUrl(),
-        handleCodeInApp: false,
-      });
-    } catch (err) {
-      throw new Error(formatFirebaseAuthError(err));
-    }
+    await sendEmailVerification(authInstance.currentUser);
   }, []);
 
-  const checkEmailVerificationAndRefresh = useCallback(async () => {
-    let clientAuth;
-    try {
-      clientAuth = requireFirebaseAuth();
-    } catch (err) {
+  const checkEmailVerificationAndRefresh = useCallback(async (): Promise<boolean> => {
+    const authInstance = requireFirebaseAuth();
+    const user = authInstance.currentUser;
+    if (!user) return false;
+    await user.reload();
+    const refreshedUser = authInstance.currentUser;
+    if (!refreshedUser) return false;
+    setFirebaseUser(refreshedUser);
+    await verifyUserSession(refreshedUser, { forceTokenRefresh: true });
+    return Boolean(refreshedUser.emailVerified);
+  }, [verifyUserSession]);
+
+  const runSuperAdminBootstrap = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    const authInstance = requireFirebaseAuth();
+    const user = authInstance.currentUser;
+    if (!user) {
+      return { ok: false, message: 'Sign in with a verified email account first.' };
+    }
+    const token = await user.getIdToken(true);
+    const res = await fetch('/api/admin/bootstrap', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+    });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      message?: string;
+    } | null;
+
+    if (res.ok && data?.ok) {
+      await verifyUserSession(user, { forceTokenRefresh: true });
       return {
-        verified: false,
-        authorized: false,
-        message: formatFirebaseAuthError(err),
+        ok: true,
+        message: data.message || 'Super administrator access activated.',
       };
     }
-    const currentUser = clientAuth.currentUser;
-    if (!currentUser) {
-      return {
-        verified: false,
-        authorized: false,
-        message: 'Your session expired. Please sign in again.',
-      };
-    }
 
-    try {
-      await currentUser.reload();
-      const reloadedUser = clientAuth.currentUser;
-      if (!reloadedUser) {
-        setFirebaseUser(null);
-        setNeedsEmailVerification(false);
-        setAdminProfile(null);
-        return {
-          verified: false,
-          authorized: false,
-          message: 'Your session expired. Please sign in again.',
-        };
-      }
+    return {
+      ok: false,
+      message: data?.message || `Bootstrap failed (HTTP ${res.status}).`,
+    };
+  }, [verifyUserSession]);
 
-      setFirebaseUser(reloadedUser);
-
-      if (!reloadedUser.emailVerified) {
-        setNeedsEmailVerification(true);
-        return {
-          verified: false,
-          authorized: false,
-          message:
-            'Your email address is not verified yet. Please click the verification link in your inbox (or spam folder) and try again.',
-        };
-      }
-
-      await reloadedUser.getIdToken(true);
-      return await verifyAndLoadAdmin(reloadedUser, { forceTokenRefresh: true });
-    } catch (err) {
-      const msg = formatFirebaseAuthError(err);
-      return { verified: false, authorized: false, message: msg };
-    }
-  }, [verifyAndLoadAdmin]);
+  const refreshAdminSession = useCallback(async () => {
+    await verifyUserSession(auth?.currentUser ?? null, { forceTokenRefresh: true });
+  }, [verifyUserSession]);
 
   const logout = useCallback(async () => {
     if (auth) {
       await signOut(auth);
     }
-    setAdminProfile(null);
-    setNeedsEmailVerification(false);
-    setAuthDenialReason(null);
-  }, []);
+    setFirebaseUser(null);
+    clearAdminSession();
+  }, [clearAdminSession]);
 
-  const refreshAdminSession = useCallback(async () => {
-    const activeUser = auth?.currentUser ?? null;
-    if (activeUser) {
-      try {
-        await activeUser.reload();
-        if (activeUser.emailVerified) {
-          await activeUser.getIdToken(true);
-        }
-      } catch {
-        /* Proceed to verifyAndLoadAdmin to surface real error state */
-      }
-    }
-    await verifyAndLoadAdmin(auth?.currentUser ?? null, { forceTokenRefresh: true });
-  }, [verifyAndLoadAdmin]);
+  const isAdmin = Boolean(verifiedRole && adminProfile?.active);
+  const isSuperAdmin = Boolean(verifiedRole === 'super_admin' && adminProfile?.active);
 
   const value = useMemo<CmsContextValue>(
     () => ({
@@ -678,32 +475,28 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       projects,
       clients,
       articles,
+      testimonials,
       cmsLoaded,
-      isMigrated: migratedCount >= 5,
-      migratedCount,
       refreshPublicContent,
       firebaseUser,
       adminProfile,
+      verifiedRole,
       authReady,
       authChecking,
       authDenialReason,
+      authDenialCode,
       needsEmailVerification,
-      isAdmin: Boolean(
-        firebaseUser?.emailVerified && adminProfile && adminProfile.active
-      ),
-      isSuperAdmin: Boolean(
-        firebaseUser?.emailVerified &&
-          adminProfile &&
-          adminProfile.active &&
-          adminProfile.role === 'super_admin'
-      ),
+      needsBootstrap,
+      isAdmin,
+      isSuperAdmin,
       loginWithGoogle,
       loginWithEmail,
       sendAdminPasswordReset,
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
-      logout,
+      runSuperAdminBootstrap,
       refreshAdminSession,
+      logout,
     }),
     [
       siteConfig,
@@ -711,22 +504,28 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       projects,
       clients,
       articles,
+      testimonials,
       cmsLoaded,
-      migratedCount,
       refreshPublicContent,
       firebaseUser,
       adminProfile,
+      verifiedRole,
       authReady,
       authChecking,
       authDenialReason,
+      authDenialCode,
       needsEmailVerification,
+      needsBootstrap,
+      isAdmin,
+      isSuperAdmin,
       loginWithGoogle,
       loginWithEmail,
       sendAdminPasswordReset,
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
-      logout,
+      runSuperAdminBootstrap,
       refreshAdminSession,
+      logout,
     ]
   );
 

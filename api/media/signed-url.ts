@@ -1,4 +1,5 @@
 import { handleMediaSignedUrlRequest } from '../../src/server/cloudinary.ts';
+import { logServerAdminDiagnostic } from '../../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -12,19 +13,28 @@ interface ServerlessResponse {
   setHeader: (key: string, value: string) => void;
 }
 
-export default async function handler(
-  req: ServerlessRequest,
-  res: ServerlessResponse
-) {
+export default async function handler(req: ServerlessRequest, res: ServerlessResponse) {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
-    res.status(405).json({ ok: false, message: 'Method not allowed' });
+    res.status(405).json({ ok: false, code: 'METHOD_NOT_ALLOWED', message: 'Method not allowed' });
     return;
   }
 
-  const result = await handleMediaSignedUrlRequest(
-    req.headers.authorization,
-    req.body ?? {}
-  );
-  res.status(result.statusCode).json(result.payload);
+  try {
+    const authHeader = req.headers.authorization ?? req.headers.Authorization;
+    const result = await handleMediaSignedUrlRequest(authHeader, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/media/signed-url',
+      stage: 'handler_exception',
+      code: 'UNHANDLED_MEDIA_SIGNED_URL_ERROR',
+      error: err,
+    });
+    res.status(500).json({
+      ok: false,
+      code: 'UNHANDLED_MEDIA_SIGNED_URL_ERROR',
+      message: 'Unexpected error while generating signed Cloudinary URL.',
+    });
+  }
 }

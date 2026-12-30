@@ -1,4 +1,4 @@
-import { getApps, initializeApp, cert, type App } from 'firebase-admin/app';
+import { getApps, initializeApp, cert, type App, type ServiceAccount } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 import { validateContactPayload } from '../data/contact.ts';
@@ -24,15 +24,11 @@ interface CachedFirebaseMeta {
 
 let adminAppInstance: App | null = null;
 
-const DEFAULT_ADMIN_BOOTSTRAP_EMAIL = 'tanik.creativemonk@gmail.com';
-
 export function getFirebaseServerMeta(): CachedFirebaseMeta {
   const projectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
   const databaseId =
     (process.env.FIREBASE_DATABASE_ID || '').trim() || '(default)';
-  const bootstrapEmail = (
-    process.env.ADMIN_BOOTSTRAP_EMAIL || DEFAULT_ADMIN_BOOTSTRAP_EMAIL
-  )
+  const bootstrapEmail = (process.env.ADMIN_BOOTSTRAP_EMAIL || '')
     .trim()
     .toLowerCase();
   const hasServiceAccount = Boolean(
@@ -47,7 +43,7 @@ export function getFirebaseServerMeta(): CachedFirebaseMeta {
   };
 }
 
-function getFirestoreForAdmin(app: App, databaseId: string) {
+export function getFirestoreForAdmin(app: App, databaseId: string) {
   return databaseId && databaseId !== '(default)'
     ? getFirestore(app, databaseId)
     : getFirestore(app);
@@ -57,41 +53,310 @@ function isValidFirebaseUid(uid: string): boolean {
   return /^[a-zA-Z0-9_-]{1,128}$/.test(uid);
 }
 
-function getOrInitAdminApp(): App | null {
-  if (adminAppInstance) return adminAppInstance;
+type AdminInitResult =
+  | {
+      ok: true;
+      app: App;
+      meta: CachedFirebaseMeta;
+      credentialMode: 'service_account' | 'adc_or_project_id';
+    }
+  | {
+      ok: false;
+      statusCode: number;
+      code:
+        | 'FIREBASE_PROJECT_ID_MISSING'
+        | 'FIREBASE_SERVICE_ACCOUNT_INVALID'
+        | 'FIREBASE_PROJECT_MISMATCH'
+        | 'FIREBASE_ADMIN_INIT_FAILED';
+      message: string;
+      meta: CachedFirebaseMeta;
+    };
+
+function sanitizeDiagMessage(input: unknown): string {
+  const raw = input instanceof Error ? input.message : String(input || 'Unknown error');
+  return raw
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, '[REDACTED_PRIVATE_KEY]')
+    .replace(/"private_key"\s*:\s*"[^"]*"/gi, '"private_key":"[REDACTED]"')
+    .replace(/(api_secret|cloudinary_api_secret|cron_secret|resend_api_key)\s*[=:]\s*[^\s&"',}]+/gi, '$1=[REDACTED]')
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g, '[REDACTED_JWT]')
+    .slice(0, 300);
+}
+
+function getErrorCodeString(error: unknown): string {
+  if (error && typeof error === 'object' && 'code' in error) {
+    return String((error as { code: unknown }).code || '');
+  }
+  return '';
+}
+
+export function logServerAdminDiagnostic(params: {
+  route: string;
+  stage: string;
+  code: string;
+  error?: unknown;
+  meta?: Partial<CachedFirebaseMeta>;
+  extra?: Record<string, string | number | boolean | undefined>;
+}): void {
+  const entry = {
+    scope: 'brand-yatra-admin-api',
+    route: params.route,
+    stage: params.stage,
+    code: params.code,
+    projectId: params.meta?.projectId || undefined,
+    databaseId: params.meta?.databaseId || undefined,
+    hasServiceAccount: params.meta?.hasServiceAccount,
+    errorCode: params.error ? getErrorCodeString(params.error) || undefined : undefined,
+    errorName: params.error instanceof Error ? params.error.name : undefined,
+    errorMessage: params.error ? sanitizeDiagMessage(params.error) : undefined,
+    ...(params.extra || {}),
+  };
+  console.error(JSON.stringify(entry));
+}
+
+function parseServiceAccountKey(rawInput: string):
+  | {
+      ok: true;
+      serviceAccount: ServiceAccount & {
+        projectId: string;
+        clientEmail: string;
+        privateKey: string;
+      };
+      format: 'json' | 'quoted_json' | 'base64';
+    }
+  | { ok: false; reason: string } {
+  let candidate = rawInput.trim();
+  let format: 'json' | 'quoted_json' | 'base64' = 'json';
+  let parsed: unknown;
+  let parseSucceeded = false;
+
+  /* Try direct JSON.parse first (handles standard JSON and JSON-stringified strings) */
+  try {
+    parsed = JSON.parse(candidate);
+    if (typeof parsed === 'string') {
+      parsed = JSON.parse(parsed);
+      format = 'quoted_json';
+    }
+    parseSucceeded = true;
+  } catch {
+    /* Fall through to outer-quote stripping or base64 decoding */
+  }
+
+  if (
+    !parseSucceeded &&
+    ((candidate.startsWith('"') && candidate.endsWith('"')) ||
+      (candidate.startsWith("'") && candidate.endsWith("'")))
+  ) {
+    candidate = candidate.slice(1, -1).trim();
+    format = 'quoted_json';
+    try {
+      parsed = JSON.parse(candidate);
+      if (typeof parsed === 'string') {
+        parsed = JSON.parse(parsed);
+      }
+      parseSucceeded = true;
+    } catch {
+      /* Fall through to error or base64 decoding */
+    }
+  }
+
+  if (!parseSucceeded) {
+    if (!candidate.startsWith('{')) {
+      try {
+        const decoded = Buffer.from(candidate, 'base64').toString('utf8').trim();
+        parsed = JSON.parse(decoded);
+        format = 'base64';
+        parseSucceeded = true;
+      } catch {
+        return {
+          ok: false,
+          reason:
+            'FIREBASE_SERVICE_ACCOUNT_KEY is not valid JSON or base64-encoded JSON.',
+        };
+      }
+    } else {
+      return {
+        ok: false,
+        reason:
+          'FIREBASE_SERVICE_ACCOUNT_KEY failed JSON parsing. Ensure it is valid single-line JSON with escaped \\n newlines in private_key.',
+      };
+    }
+  }
+
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      reason: 'FIREBASE_SERVICE_ACCOUNT_KEY must decode to a JSON object.',
+    };
+  }
+
+  const obj = parsed as Record<string, unknown>;
+  const projectId =
+    typeof obj.project_id === 'string' ? obj.project_id.trim() : '';
+  const clientEmail =
+    typeof obj.client_email === 'string' ? obj.client_email.trim() : '';
+  const rawPrivateKey =
+    typeof obj.private_key === 'string' ? obj.private_key : '';
+  const normalizedPrivateKey = rawPrivateKey
+    .replace(/\\r\\n/g, '\n')
+    .replace(/\\n/g, '\n')
+    .replace(/\r\n/g, '\n');
+
+  if (!projectId || !clientEmail || !normalizedPrivateKey) {
+    const missingFields = [
+      ...(!projectId ? ['project_id'] : []),
+      ...(!clientEmail ? ['client_email'] : []),
+      ...(!normalizedPrivateKey ? ['private_key'] : []),
+    ];
+    return {
+      ok: false,
+      reason: `FIREBASE_SERVICE_ACCOUNT_KEY is missing required field(s): ${missingFields.join(', ')}.`,
+    };
+  }
+
+  if (!normalizedPrivateKey.includes('BEGIN ') || !normalizedPrivateKey.includes('PRIVATE KEY')) {
+    return {
+      ok: false,
+      reason:
+        'FIREBASE_SERVICE_ACCOUNT_KEY.private_key is not a valid PEM private key.',
+    };
+  }
+
+  return {
+    ok: true,
+    format,
+    serviceAccount: {
+      projectId,
+      clientEmail,
+      privateKey: normalizedPrivateKey,
+    },
+  };
+}
+
+export function resolveAdminApp(route: string): AdminInitResult {
   const meta = getFirebaseServerMeta();
-  if (!meta.projectId) return null;
+  if (!meta.projectId) {
+    logServerAdminDiagnostic({
+      route,
+      stage: 'config_check',
+      code: 'FIREBASE_PROJECT_ID_MISSING',
+      meta,
+    });
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'FIREBASE_PROJECT_ID_MISSING',
+      message:
+        'Server Firebase configuration is missing FIREBASE_PROJECT_ID (expected brand-yatra). Add it to Vercel Environment Variables and redeploy.',
+      meta,
+    };
+  }
+
+  const rawSa = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
+  const parsedSa = rawSa ? parseServiceAccountKey(rawSa) : null;
+
+  if (parsedSa && !parsedSa.ok) {
+    logServerAdminDiagnostic({
+      route,
+      stage: 'parse_service_account',
+      code: 'FIREBASE_SERVICE_ACCOUNT_INVALID',
+      meta,
+      extra: { detail: parsedSa.reason },
+    });
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'FIREBASE_SERVICE_ACCOUNT_INVALID',
+      message: parsedSa.reason,
+      meta,
+    };
+  }
+
+  if (
+    parsedSa &&
+    parsedSa.ok &&
+    parsedSa.serviceAccount.projectId !== meta.projectId
+  ) {
+    logServerAdminDiagnostic({
+      route,
+      stage: 'project_match_check',
+      code: 'FIREBASE_PROJECT_MISMATCH',
+      meta,
+      extra: { serviceAccountProjectId: parsedSa.serviceAccount.projectId },
+    });
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'FIREBASE_PROJECT_MISMATCH',
+      message: `FIREBASE_SERVICE_ACCOUNT_KEY belongs to project "${parsedSa.serviceAccount.projectId}", which does not match FIREBASE_PROJECT_ID "${meta.projectId}".`,
+      meta,
+    };
+  }
+
+  if (adminAppInstance) {
+    return {
+      ok: true,
+      app: adminAppInstance,
+      meta,
+      credentialMode: parsedSa ? 'service_account' : 'adc_or_project_id',
+    };
+  }
 
   const existing = getApps();
   if (existing.length > 0) {
     adminAppInstance = existing[0];
-    return adminAppInstance;
+    return {
+      ok: true,
+      app: adminAppInstance,
+      meta,
+      credentialMode: parsedSa ? 'service_account' : 'adc_or_project_id',
+    };
   }
 
-  const rawSa = (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim();
-  if (rawSa) {
-    try {
-      const parsed = JSON.parse(rawSa);
+  try {
+    if (parsedSa && parsedSa.ok) {
       adminAppInstance = initializeApp({
-        credential: cert(parsed),
-        projectId: parsed.project_id || meta.projectId,
+        credential: cert(parsedSa.serviceAccount),
+        projectId: meta.projectId,
       });
-      return adminAppInstance;
-    } catch {
-      /* Fallback to ADC / projectId-only init */
+      return {
+        ok: true,
+        app: adminAppInstance,
+        meta,
+        credentialMode: 'service_account',
+      };
     }
-  }
 
-  adminAppInstance = initializeApp({ projectId: meta.projectId });
-  return adminAppInstance;
+    adminAppInstance = initializeApp({ projectId: meta.projectId });
+    return {
+      ok: true,
+      app: adminAppInstance,
+      meta,
+      credentialMode: 'adc_or_project_id',
+    };
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route,
+      stage: 'initialize_app',
+      code: 'FIREBASE_ADMIN_INIT_FAILED',
+      error: err,
+      meta,
+      extra: { saFormat: parsedSa?.ok ? parsedSa.format : undefined },
+    });
+    return {
+      ok: false,
+      statusCode: 503,
+      code: 'FIREBASE_ADMIN_INIT_FAILED',
+      message:
+        'Firebase Admin SDK initialization failed. Check FIREBASE_SERVICE_ACCOUNT_KEY and FIREBASE_PROJECT_ID in Vercel Environment Variables.',
+      meta,
+    };
+  }
 }
 
 function isIamOrCredentialError(error: unknown): boolean {
   const msg = error instanceof Error ? error.message : String(error || '');
-  const code =
-    error && typeof error === 'object' && 'code' in error
-      ? String((error as { code: unknown }).code)
-      : '';
+  const code = getErrorCodeString(error);
   return (
     code === '7' ||
     code.includes('permission-denied') ||
@@ -99,8 +364,56 @@ function isIamOrCredentialError(error: unknown): boolean {
     msg.includes('PERMISSION_DENIED') ||
     msg.includes('Could not load the default credentials') ||
     msg.includes('insufficient authentication scopes') ||
-    msg.includes('Credential implementation provided')
+    msg.includes('Credential implementation provided') ||
+    msg.includes('Unable to detect a Project Id')
   );
+}
+
+function classifyVerifyIdTokenError(
+  error: unknown,
+  meta: CachedFirebaseMeta
+): { statusCode: number; code: string; message: string } {
+  const errCode = getErrorCodeString(error);
+  const rawMsg = error instanceof Error ? error.message : String(error || '');
+
+  if (errCode === 'auth/id-token-expired') {
+    return {
+      statusCode: 401,
+      code: 'TOKEN_EXPIRED',
+      message: 'Your Firebase ID token has expired. Please refresh your session or sign in again.',
+    };
+  }
+  if (errCode === 'auth/id-token-revoked') {
+    return {
+      statusCode: 401,
+      code: 'TOKEN_REVOKED',
+      message: 'Your Firebase session has been revoked. Please sign in again.',
+    };
+  }
+  if (
+    rawMsg.includes('incorrect "aud"') ||
+    rawMsg.includes('audience') ||
+    (rawMsg.includes('project ID') && rawMsg.includes('Firebase ID token'))
+  ) {
+    return {
+      statusCode: 401,
+      code: 'TOKEN_AUDIENCE_MISMATCH',
+      message: `Firebase ID token audience does not match server FIREBASE_PROJECT_ID ("${meta.projectId}"). Verify frontend and backend use the same Firebase project.`,
+    };
+  }
+  if (isIamOrCredentialError(error)) {
+    return {
+      statusCode: 503,
+      code: 'SERVER_IAM_REQUIRED',
+      message:
+        'Firebase Admin SDK lacks credentials or project ID to verify ID tokens. Configure FIREBASE_SERVICE_ACCOUNT_KEY and FIREBASE_PROJECT_ID in Vercel Environment Variables.',
+    };
+  }
+  return {
+    statusCode: 401,
+    code: 'TOKEN_INVALID',
+    message: 'Invalid or expired Firebase ID token.',
+  };
 }
 
 export function extractClientIp(
@@ -221,6 +534,7 @@ export async function verifyFirebaseBearerToken(
   statusCode: number;
   payload: {
     ok: boolean;
+    code?: string;
     uid?: string;
     email?: string;
     emailVerified?: boolean;
@@ -228,6 +542,7 @@ export async function verifyFirebaseBearerToken(
     claimsVerified?: boolean;
     adminVerified?: boolean;
     needsBootstrap?: boolean;
+    credentialMode?: 'service_account' | 'adc_or_project_id';
     projectId?: string;
     databaseId?: string;
     message: string;
@@ -239,6 +554,7 @@ export async function verifyFirebaseBearerToken(
       statusCode: 401,
       payload: {
         ok: false,
+        code: 'MISSING_AUTH_HEADER',
         message: 'Missing or invalid Authorization Bearer token.',
       },
     };
@@ -248,131 +564,375 @@ export async function verifyFirebaseBearerToken(
   if (!token) {
     return {
       statusCode: 401,
-      payload: { ok: false, message: 'Empty Firebase ID token.' },
+      payload: {
+        ok: false,
+        code: 'EMPTY_TOKEN',
+        message: 'Empty Firebase ID token.',
+      },
     };
   }
 
-  const app = getOrInitAdminApp();
-  if (!app) {
+  const init = resolveAdminApp('/api/admin/verify');
+  if (!init.ok) {
     return {
-      statusCode: 500,
-      payload: { ok: false, message: 'Firebase project configuration not found.' },
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        projectId: init.meta.projectId || undefined,
+        databaseId: init.meta.databaseId,
+        message: init.message,
+      },
     };
   }
+
+  const { app, meta, credentialMode } = init;
+  let decoded;
+  try {
+    decoded = await getAuth(app).verifyIdToken(token);
+  } catch (err) {
+    const classified = classifyVerifyIdTokenError(err, meta);
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'verify_id_token',
+      code: classified.code,
+      error: err,
+      meta,
+      extra: { credentialMode },
+    });
+    return {
+      statusCode: classified.statusCode,
+      payload: {
+        ok: false,
+        code: classified.code,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: classified.message,
+      },
+    };
+  }
+
+  const email = (decoded.email || '').toLowerCase();
+
+  if (!decoded.email_verified || !email) {
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'EMAIL_UNVERIFIED',
+        uid: decoded.uid,
+        email,
+        emailVerified: false,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: 'Firebase account email must be verified before accessing the CMS.',
+      },
+    };
+  }
+
+  const claimRole =
+    decoded.admin === true &&
+    (decoded.role === 'super_admin' || decoded.role === 'editor')
+      ? String(decoded.role)
+      : undefined;
+  let role: string | undefined = claimRole;
+  let claimsVerified = Boolean(claimRole);
+  let adminVerified = Boolean(claimRole);
+  let deactivated = false;
+  let invalidRole = false;
+  let uidMismatch = false;
+  let firestoreChecked = false;
+  let adminDocExists = false;
 
   try {
-    const decoded = await getAuth(app).verifyIdToken(token);
-    const email = (decoded.email || '').toLowerCase();
-    const meta = getFirebaseServerMeta();
-
-    if (!decoded.email_verified || !email) {
-      return {
-        statusCode: 403,
-        payload: {
-          ok: false,
-          uid: decoded.uid,
-          email,
-          emailVerified: false,
-          message: 'Firebase account email must be verified before accessing the CMS.',
-        },
-      };
-    }
-
-    const claimRole =
-      decoded.admin === true &&
-      (decoded.role === 'super_admin' || decoded.role === 'editor')
-        ? String(decoded.role)
-        : undefined;
-    let role: string | undefined = claimRole;
-    let claimsVerified = Boolean(claimRole);
-    let adminVerified = Boolean(claimRole);
-    let deactivated = false;
-    let firestoreChecked = false;
-
-    try {
-      const firestore = getFirestoreForAdmin(app, meta.databaseId);
-      const adminSnap = await firestore.doc(`admins/${decoded.uid}`).get();
-      firestoreChecked = true;
-      if (adminSnap.exists) {
-        const data = adminSnap.data();
-        if (data?.active === true) {
-          role =
-            data.role === 'super_admin' || data.role === 'editor'
-              ? String(data.role)
-              : role;
+    const firestore = getFirestoreForAdmin(app, meta.databaseId);
+    const adminSnap = await firestore.doc(`admins/${decoded.uid}`).get();
+    firestoreChecked = true;
+    adminDocExists = adminSnap.exists;
+    if (adminSnap.exists) {
+      const data = adminSnap.data();
+      const storedUid =
+        typeof data?.uid === 'string' ? data.uid.trim() : '';
+      if (storedUid && storedUid !== decoded.uid) {
+        uidMismatch = true;
+        adminVerified = false;
+        claimsVerified = false;
+      } else if (data?.active === true) {
+        const docRole =
+          data.role === 'super_admin' || data.role === 'editor'
+            ? String(data.role)
+            : undefined;
+        if (docRole) {
+          role = docRole;
           adminVerified = true;
-        } else {
-          deactivated = true;
+        } else if (!claimRole) {
+          invalidRole = true;
           adminVerified = false;
-          claimsVerified = false;
         }
+      } else {
+        deactivated = true;
+        adminVerified = false;
+        claimsVerified = false;
       }
-    } catch {
-      /* No server IAM/service account access for Firestore lookup; rely on verified custom claims below */
+    } else if (meta.bootstrapEmail && email === meta.bootstrapEmail) {
+      role = 'super_admin';
+      adminVerified = true;
+      claimsVerified = true;
     }
-
-    if (deactivated) {
-      return {
-        statusCode: 403,
-        payload: {
-          ok: false,
-          uid: decoded.uid,
-          email,
-          emailVerified: true,
-          message: 'This administrator account has been deactivated.',
-        },
-      };
+  } catch (err) {
+    const lookupCode = isIamOrCredentialError(err)
+      ? 'FIRESTORE_IAM_UNAVAILABLE'
+      : 'FIRESTORE_LOOKUP_FAILED';
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'firestore_admin_lookup',
+      code: lookupCode,
+      error: err,
+      meta,
+      extra: {
+        credentialMode,
+        hasCustomClaim: Boolean(claimRole),
+      },
+    });
+    if (meta.bootstrapEmail && email === meta.bootstrapEmail) {
+      role = 'super_admin';
+      adminVerified = true;
+      claimsVerified = true;
     }
+  }
 
-    if (!adminVerified) {
-      const isBootstrapCandidate = email === meta.bootstrapEmail;
-      return {
-        statusCode: 403,
-        payload: {
-          ok: false,
-          uid: decoded.uid,
-          email,
-          emailVerified: true,
-          claimsVerified: false,
-          adminVerified: false,
-          needsBootstrap: isBootstrapCandidate,
-          projectId: meta.projectId,
-          databaseId: meta.databaseId,
-          message: isBootstrapCandidate
-            ? `Super admin custom claims have not been assigned yet. Run server-side bootstrap to activate ${meta.bootstrapEmail}.`
-            : firestoreChecked
-              ? 'Signed-in user does not have an active administrator profile or custom claims.'
-              : 'Administrator custom claims are missing on this token. Ask a Super Admin to authorize and sync your role.',
-        },
-      };
-    }
-
+  if (uidMismatch) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'admin_authorization_check',
+      code: 'ADMIN_UID_MISMATCH',
+      meta,
+      extra: { uid: decoded.uid, credentialMode },
+    });
     return {
-      statusCode: 200,
+      statusCode: 403,
       payload: {
-        ok: true,
+        ok: false,
+        code: 'ADMIN_UID_MISMATCH',
         uid: decoded.uid,
         email,
         emailVerified: true,
-        role: role || 'editor',
-        claimsVerified,
-        adminVerified: true,
+        credentialMode,
         projectId: meta.projectId,
         databaseId: meta.databaseId,
-        message: claimsVerified
-          ? `Server verified custom claims (${role}) for ${email} (${meta.projectId} / ${meta.databaseId}).`
-          : `Server verified active admin profile (${role}) for ${email} (${meta.projectId} / ${meta.databaseId}).`,
-      },
-    };
-  } catch {
-    return {
-      statusCode: 401,
-      payload: {
-        ok: false,
-        message: 'Invalid or expired Firebase ID token.',
+        message: 'Administrator profile UID does not match the signed-in Firebase Auth account.',
       },
     };
   }
+
+  if (deactivated) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'admin_authorization_check',
+      code: 'ADMIN_DEACTIVATED',
+      meta,
+      extra: { uid: decoded.uid, credentialMode },
+    });
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'ADMIN_DEACTIVATED',
+        uid: decoded.uid,
+        email,
+        emailVerified: true,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: 'This administrator account has been deactivated.',
+      },
+    };
+  }
+
+  if (invalidRole) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'admin_authorization_check',
+      code: 'ADMIN_ROLE_INVALID',
+      meta,
+      extra: { uid: decoded.uid, credentialMode },
+    });
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'ADMIN_ROLE_INVALID',
+        uid: decoded.uid,
+        email,
+        emailVerified: true,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: 'Administrator profile is missing a valid role ("super_admin" or "editor").',
+      },
+    };
+  }
+
+  if (!adminVerified) {
+    const hasBootstrapEmailConfigured = Boolean(meta.bootstrapEmail);
+    const isBootstrapCandidate =
+      hasBootstrapEmailConfigured && email === meta.bootstrapEmail;
+    const denialCode = isBootstrapCandidate
+      ? 'BOOTSTRAP_REQUIRED'
+      : firestoreChecked
+        ? 'ADMIN_NOT_AUTHORIZED'
+        : 'ADMIN_CLAIMS_MISSING';
+    logServerAdminDiagnostic({
+      route: '/api/admin/verify',
+      stage: 'admin_authorization_check',
+      code: denialCode,
+      meta,
+      extra: {
+        uid: decoded.uid,
+        credentialMode,
+        firestoreChecked,
+        adminDocExists,
+        hasCustomClaim: Boolean(claimRole),
+        hasBootstrapEmailConfigured,
+        emailMatchesBootstrap: isBootstrapCandidate,
+      },
+    });
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: denialCode,
+        uid: decoded.uid,
+        email,
+        emailVerified: true,
+        claimsVerified: false,
+        adminVerified: false,
+        needsBootstrap: isBootstrapCandidate,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: isBootstrapCandidate
+          ? `Super admin custom claims have not been assigned yet. Run server-side bootstrap to activate ${email}.`
+          : firestoreChecked
+            ? 'Signed-in user does not have an active administrator profile or custom claims.'
+            : 'Administrator custom claims are missing on this token. Ask a Super Admin to authorize and sync your role.',
+      },
+    };
+  }
+
+  if (!role) {
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'ADMIN_ROLE_INVALID',
+        uid: decoded.uid,
+        email,
+        emailVerified: true,
+        credentialMode,
+        projectId: meta.projectId,
+        databaseId: meta.databaseId,
+        message: 'Administrator account is missing a valid role.',
+      },
+    };
+  }
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      uid: decoded.uid,
+      email,
+      emailVerified: true,
+      role,
+      claimsVerified,
+      adminVerified: true,
+      credentialMode,
+      projectId: meta.projectId,
+      databaseId: meta.databaseId,
+      message: claimsVerified
+        ? `Server verified custom claims (${role}) for ${email} (${meta.projectId} / ${meta.databaseId}).`
+        : `Server verified active admin profile (${role}) for ${email} (${meta.projectId} / ${meta.databaseId}).`,
+    },
+  };
+}
+
+export async function requireVerifiedAdmin(
+  authHeader: string | string[] | undefined,
+  options: {
+    requiredRole?: 'super_admin' | 'editor';
+    route: string;
+  }
+): Promise<
+  | {
+      ok: true;
+      uid: string;
+      email: string;
+      role: 'super_admin' | 'editor';
+      projectId: string;
+      databaseId: string;
+      claimsVerified: boolean;
+    }
+  | {
+      ok: false;
+      statusCode: number;
+      payload: Record<string, unknown>;
+    }
+> {
+  const result = await verifyFirebaseBearerToken(authHeader);
+  if (!result.payload.ok || result.statusCode !== 200) {
+    return {
+      ok: false,
+      statusCode: result.statusCode,
+      payload: result.payload,
+    };
+  }
+
+  const role =
+    result.payload.role === 'super_admin' || result.payload.role === 'editor'
+      ? result.payload.role
+      : null;
+  if (!role || !result.payload.uid || !result.payload.email) {
+    return {
+      ok: false,
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'ADMIN_ROLE_INVALID',
+        message: 'Verified administrator session is missing a valid role.',
+      },
+    };
+  }
+
+  if (options.requiredRole === 'super_admin' && role !== 'super_admin') {
+    logServerAdminDiagnostic({
+      route: options.route,
+      stage: 'rbac_check',
+      code: 'SUPER_ADMIN_REQUIRED',
+      extra: { uid: result.payload.uid, role },
+    });
+    return {
+      ok: false,
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'SUPER_ADMIN_REQUIRED',
+        message: 'This action requires a Super Administrator account.',
+      },
+    };
+  }
+
+  return {
+    ok: true,
+    uid: result.payload.uid,
+    email: result.payload.email,
+    role,
+    projectId: result.payload.projectId || '',
+    databaseId: result.payload.databaseId || '(default)',
+    claimsVerified: Boolean(result.payload.claimsVerified),
+  };
 }
 
 export async function bootstrapSuperAdmin(
@@ -387,6 +947,7 @@ export async function bootstrapSuperAdmin(
       statusCode: 401,
       payload: {
         ok: false,
+        code: 'MISSING_AUTH_HEADER',
         message: 'Missing or invalid Authorization Bearer token.',
       },
     };
@@ -396,26 +957,49 @@ export async function bootstrapSuperAdmin(
   if (!token) {
     return {
       statusCode: 401,
-      payload: { ok: false, message: 'Empty Firebase ID token.' },
+      payload: {
+        ok: false,
+        code: 'EMPTY_TOKEN',
+        message: 'Empty Firebase ID token.',
+      },
     };
   }
 
-  const app = getOrInitAdminApp();
-  if (!app) {
+  const init = resolveAdminApp('/api/admin/bootstrap');
+  if (!init.ok) {
     return {
-      statusCode: 500,
-      payload: { ok: false, message: 'Firebase project configuration not found.' },
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        projectId: init.meta.projectId || undefined,
+        databaseId: init.meta.databaseId,
+        message: init.message,
+      },
     };
   }
 
-  const meta = getFirebaseServerMeta();
+  const { app, meta, credentialMode } = init;
   let decoded;
   try {
     decoded = await getAuth(app).verifyIdToken(token);
-  } catch {
+  } catch (err) {
+    const classified = classifyVerifyIdTokenError(err, meta);
+    logServerAdminDiagnostic({
+      route: '/api/admin/bootstrap',
+      stage: 'verify_id_token',
+      code: classified.code,
+      error: err,
+      meta,
+      extra: { credentialMode },
+    });
     return {
-      statusCode: 401,
-      payload: { ok: false, message: 'Invalid or expired Firebase ID token.' },
+      statusCode: classified.statusCode,
+      payload: {
+        ok: false,
+        code: classified.code,
+        message: classified.message,
+      },
     };
   }
 
@@ -425,22 +1009,51 @@ export async function bootstrapSuperAdmin(
       statusCode: 403,
       payload: {
         ok: false,
+        code: 'EMAIL_UNVERIFIED',
         message:
           'Email verification is required before bootstrapping the super administrator.',
       },
     };
   }
 
+  if (!meta.bootstrapEmail) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/bootstrap',
+      stage: 'config_check',
+      code: 'BOOTSTRAP_EMAIL_NOT_CONFIGURED',
+      meta,
+      extra: { credentialMode },
+    });
+    return {
+      statusCode: 503,
+      payload: {
+        ok: false,
+        code: 'BOOTSTRAP_EMAIL_NOT_CONFIGURED',
+        message:
+          'Server environment variable ADMIN_BOOTSTRAP_EMAIL is not configured. Set it on the server to authorize the initial super administrator.',
+      },
+    };
+  }
+
   if (email !== meta.bootstrapEmail) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/bootstrap',
+      stage: 'bootstrap_email_check',
+      code: 'BOOTSTRAP_EMAIL_MISMATCH',
+      meta,
+      extra: { uid: decoded.uid, credentialMode },
+    });
     return {
       statusCode: 403,
       payload: {
         ok: false,
+        code: 'BOOTSTRAP_EMAIL_MISMATCH',
         message: 'Only the configured ADMIN_BOOTSTRAP_EMAIL account can run bootstrap.',
       },
     };
   }
 
+  let stage = 'bootstrap_firestore_query';
   try {
     const authAdmin = getAuth(app);
     const firestore = getFirestoreForAdmin(app, meta.databaseId);
@@ -459,12 +1072,14 @@ export async function bootstrapSuperAdmin(
         statusCode: 409,
         payload: {
           ok: false,
+          code: 'SUPER_ADMIN_EXISTS',
           message:
             'A different super administrator is already active. Ask that Super Admin to manage additional accounts.',
         },
       };
     }
 
+    stage = 'set_custom_claims';
     const userRecord = await authAdmin.getUser(decoded.uid);
     const nextClaims = {
       ...(userRecord.customClaims || {}),
@@ -473,6 +1088,7 @@ export async function bootstrapSuperAdmin(
     };
     await authAdmin.setCustomUserClaims(decoded.uid, nextClaims);
 
+    stage = 'write_admin_record';
     const adminRef = firestore.doc(`admins/${decoded.uid}`);
     const adminSnap = await adminRef.get();
     const displayName = (
@@ -511,13 +1127,24 @@ export async function bootstrapSuperAdmin(
         email,
         role: 'super_admin',
         claimsAssigned: true,
+        credentialMode,
         projectId: meta.projectId,
         databaseId: meta.databaseId,
         message: `Assigned super_admin custom claims and Firestore profile for ${email}. Refreshing security token.`,
       },
     };
   } catch (err) {
-    if (isIamOrCredentialError(err)) {
+    const iamError = isIamOrCredentialError(err);
+    const code = iamError ? 'SERVER_IAM_REQUIRED' : 'BOOTSTRAP_FAILED';
+    logServerAdminDiagnostic({
+      route: '/api/admin/bootstrap',
+      stage,
+      code,
+      error: err,
+      meta,
+      extra: { credentialMode },
+    });
+    if (iamError) {
       return {
         statusCode: 503,
         payload: {
@@ -532,7 +1159,8 @@ export async function bootstrapSuperAdmin(
       statusCode: 500,
       payload: {
         ok: false,
-        message: 'Failed to assign bootstrap super administrator custom claims.',
+        code: 'BOOTSTRAP_FAILED',
+        message: `Failed to assign bootstrap super administrator custom claims during stage "${stage}". Inspect Vercel Function Logs for scope "brand-yatra-admin-api".`,
       },
     };
   }
@@ -551,6 +1179,7 @@ export async function syncAdminClaims(
       statusCode: 401,
       payload: {
         ok: false,
+        code: 'MISSING_AUTH_HEADER',
         message: 'Missing or invalid Authorization Bearer token.',
       },
     };
@@ -560,26 +1189,49 @@ export async function syncAdminClaims(
   if (!token) {
     return {
       statusCode: 401,
-      payload: { ok: false, message: 'Empty Firebase ID token.' },
+      payload: {
+        ok: false,
+        code: 'EMPTY_TOKEN',
+        message: 'Empty Firebase ID token.',
+      },
     };
   }
 
-  const app = getOrInitAdminApp();
-  if (!app) {
+  const init = resolveAdminApp('/api/admin/claims');
+  if (!init.ok) {
     return {
-      statusCode: 500,
-      payload: { ok: false, message: 'Firebase project configuration not found.' },
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        projectId: init.meta.projectId || undefined,
+        databaseId: init.meta.databaseId,
+        message: init.message,
+      },
     };
   }
 
-  const meta = getFirebaseServerMeta();
+  const { app, meta, credentialMode } = init;
   let decoded;
   try {
     decoded = await getAuth(app).verifyIdToken(token);
-  } catch {
+  } catch (err) {
+    const classified = classifyVerifyIdTokenError(err, meta);
+    logServerAdminDiagnostic({
+      route: '/api/admin/claims',
+      stage: 'verify_id_token',
+      code: classified.code,
+      error: err,
+      meta,
+      extra: { credentialMode },
+    });
     return {
-      statusCode: 401,
-      payload: { ok: false, message: 'Invalid or expired Firebase ID token.' },
+      statusCode: classified.statusCode,
+      payload: {
+        ok: false,
+        code: classified.code,
+        message: classified.message,
+      },
     };
   }
 
@@ -588,6 +1240,7 @@ export async function syncAdminClaims(
       statusCode: 403,
       payload: {
         ok: false,
+        code: 'EMAIL_UNVERIFIED',
         message: 'Email address must be verified before syncing administrator claims.',
       },
     };
@@ -605,10 +1258,15 @@ export async function syncAdminClaims(
   if (!isValidFirebaseUid(requestedUid)) {
     return {
       statusCode: 400,
-      payload: { ok: false, message: 'Invalid target Firebase UID.' },
+      payload: {
+        ok: false,
+        code: 'INVALID_UID',
+        message: 'Invalid target Firebase UID.',
+      },
     };
   }
 
+  let stage = 'caller_lookup';
   try {
     const authAdmin = getAuth(app);
     const firestore = getFirestoreForAdmin(app, meta.databaseId);
@@ -630,13 +1288,16 @@ export async function syncAdminClaims(
           statusCode: 403,
           payload: {
             ok: false,
+            code: 'SUPER_ADMIN_REQUIRED',
             message: 'Only active Super Administrators can sync another user’s claims.',
           },
         };
       }
     }
 
+    stage = 'target_lookup';
     const targetSnap = await firestore.doc(`admins/${requestedUid}`).get();
+    stage = 'target_get_user';
     const targetUser = await authAdmin.getUser(requestedUid);
     const existingClaims = { ...(targetUser.customClaims || {}) };
 
@@ -646,10 +1307,12 @@ export async function syncAdminClaims(
           statusCode: 403,
           payload: {
             ok: false,
+            code: 'ADMIN_NOT_FOUND',
             message: 'No active administrator record found for this account.',
           },
         };
       }
+      stage = 'revoke_claims';
       delete existingClaims.role;
       await authAdmin.setCustomUserClaims(requestedUid, {
         ...existingClaims,
@@ -668,8 +1331,34 @@ export async function syncAdminClaims(
       };
     }
 
+    stage = 'set_custom_claims';
     const targetData = targetSnap.data();
-    const role = targetData?.role === 'super_admin' ? 'super_admin' : 'editor';
+    const storedTargetUid =
+      typeof targetData?.uid === 'string' ? targetData.uid.trim() : '';
+    if (storedTargetUid && storedTargetUid !== requestedUid) {
+      return {
+        statusCode: 403,
+        payload: {
+          ok: false,
+          code: 'ADMIN_UID_MISMATCH',
+          message: 'Administrator profile UID does not match the target Firebase Auth UID.',
+        },
+      };
+    }
+    const role =
+      targetData?.role === 'super_admin' || targetData?.role === 'editor'
+        ? targetData.role
+        : null;
+    if (!role) {
+      return {
+        statusCode: 403,
+        payload: {
+          ok: false,
+          code: 'ADMIN_ROLE_INVALID',
+          message: 'Administrator profile is missing a valid role ("super_admin" or "editor").',
+        },
+      };
+    }
     await authAdmin.setCustomUserClaims(requestedUid, {
       ...existingClaims,
       admin: true,
@@ -687,7 +1376,22 @@ export async function syncAdminClaims(
       },
     };
   } catch (err) {
-    if (isIamOrCredentialError(err)) {
+    const errCode = getErrorCodeString(err);
+    const iamError = isIamOrCredentialError(err);
+    const code = iamError
+      ? 'SERVER_IAM_REQUIRED'
+      : errCode === 'auth/user-not-found'
+        ? 'ADMIN_NOT_FOUND'
+        : 'CLAIMS_SYNC_FAILED';
+    logServerAdminDiagnostic({
+      route: '/api/admin/claims',
+      stage,
+      code,
+      error: err,
+      meta,
+      extra: { credentialMode },
+    });
+    if (iamError) {
       return {
         statusCode: 503,
         payload: {
@@ -698,11 +1402,22 @@ export async function syncAdminClaims(
         },
       };
     }
+    if (errCode === 'auth/user-not-found') {
+      return {
+        statusCode: 404,
+        payload: {
+          ok: false,
+          code: 'ADMIN_NOT_FOUND',
+          message: 'Target Firebase Authentication user was not found.',
+        },
+      };
+    }
     return {
       statusCode: 500,
       payload: {
         ok: false,
-        message: 'Failed to sync Firebase administrator custom claims.',
+        code: 'CLAIMS_SYNC_FAILED',
+        message: `Failed to sync Firebase administrator custom claims during stage "${stage}". Inspect Vercel Function Logs for scope "brand-yatra-admin-api".`,
       },
     };
   }
@@ -861,10 +1576,10 @@ export async function handleContactRequest(
   let leadId: string | undefined;
   const meta = getFirebaseServerMeta();
   if (meta.hasServiceAccount) {
-    const app = getOrInitAdminApp();
-    if (app) {
+    const init = resolveAdminApp('/api/contact');
+    if (init.ok) {
       try {
-        const firestore = getFirestoreForAdmin(app, meta.databaseId);
+        const firestore = getFirestoreForAdmin(init.app, meta.databaseId);
         leadId = `lead-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         await firestore.doc(`leads/${leadId}`).set({
           fullName: inquiry.fullName.slice(0, 120),
@@ -977,7 +1692,19 @@ async function fetchPublishedIdsFromFirestoreRest(
   }
 }
 
+const SITEMAP_CACHE_TTL_MS = 60_000;
+const sitemapCache = new Map<string, { expiresAt: number; xml: string }>();
+
+export function clearSitemapCache(): void {
+  sitemapCache.clear();
+}
+
 export async function buildSitemapXml(origin: string): Promise<string> {
+  const cached = sitemapCache.get(origin);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.xml;
+  }
+
   const staticRoutes: Array<{ path: string; priority: string; changefreq: string }> = [
     { path: '/', priority: '1.0', changefreq: 'weekly' },
     { path: '/about', priority: '0.8', changefreq: 'monthly' },
@@ -1021,7 +1748,7 @@ export async function buildSitemapXml(origin: string): Promise<string> {
     })),
   ];
 
-  return [
+  const xml = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ...allEntries.map(
@@ -1031,4 +1758,7 @@ export async function buildSitemapXml(origin: string): Promise<string> {
     '</urlset>',
     '',
   ].join('\n');
+
+  sitemapCache.set(origin, { expiresAt: Date.now() + SITEMAP_CACHE_TTL_MS, xml });
+  return xml;
 }

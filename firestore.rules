@@ -51,20 +51,21 @@ service cloud.firestore {
 
     function isNotDeactivated() {
       return !exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        || get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+        || get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', false) == true;
     }
 
     function hasActiveAdminRecord() {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', false) == true
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', '') in ['super_admin', 'editor'];
     }
 
     function hasActiveSuperAdminRecord() {
       return isVerifiedUser()
         && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true
-        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'super_admin';
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('active', false) == true
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.get('role', '') == 'super_admin';
     }
 
     function isAdmin() {
@@ -87,8 +88,16 @@ service cloud.firestore {
       return val in ['draft', 'published'];
     }
 
+    function isValidArticleStatus(val) {
+      return val in ['draft', 'published', 'scheduled'];
+    }
+
+    function isValidSiteConfigKey(docId) {
+      return docId in ['global', 'homepage', 'about', 'process', 'navigation', 'seo', 'legal'];
+    }
+
     // =========================================================================
-    // Entity Validation Blueprints
+    // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
     // =========================================================================
     function isValidAdminUser(data, adminUid) {
       return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'active', 'createdAt', 'updatedAt'])
@@ -119,11 +128,72 @@ service cloud.firestore {
     function isValidSiteConfig(data, docId) {
       return data.keys().hasAll(['docKey', 'payload', 'updatedAt'])
         && data.keys().hasOnly(['docKey', 'payload', 'updatedBy', 'updatedAt'])
-        && docId in ['global', 'homepage', 'about', 'process', 'navigation', 'seo', 'legal']
+        && isValidSiteConfigKey(docId)
         && data.docKey == docId
         && data.payload is map
         && data.payload.keys().size() <= 40
         && isValidOptionalString(data, 'updatedBy', 180)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteConfigDraft(data, docId) {
+      return data.keys().hasAll(['docKey', 'payload', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['docKey', 'payload', 'updatedBy', 'updatedAt'])
+        && isValidSiteConfigKey(docId)
+        && data.docKey == docId
+        && data.payload is map
+        && data.payload.keys().size() <= 40
+        && isValidBoundedString(data.updatedBy, 1, 180)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPage(data, pageId) {
+      return data.keys().hasAll([
+          'slug', 'title', 'description', 'status', 'sections',
+          'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'title', 'description', 'status', 'sections',
+          'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage',
+          'updatedBy', 'createdAt', 'updatedAt'
+        ])
+        && data.slug == pageId
+        && isValidSlugId(data.slug)
+        && isValidBoundedString(data.title, 1, 160)
+        && isValidBoundedString(data.description, 0, 600)
+        && isValidStatus(data.status)
+        && data.sections is list && data.sections.size() <= 40
+        && (data.sections.size() == 0 || data.sections[0] is map)
+        && isValidBoundedString(data.seoTitle, 0, 200)
+        && isValidBoundedString(data.seoDescription, 0, 400)
+        && isValidOptionalString(data, 'canonicalUrl', 500)
+        && isValidOptionalString(data, 'ogImage', 1000)
+        && isValidOptionalString(data, 'updatedBy', 180)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPageDraft(data, pageId) {
+      return data.keys().hasAll([
+          'slug', 'title', 'description', 'sections',
+          'seoTitle', 'seoDescription', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'title', 'description', 'sections',
+          'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage',
+          'updatedBy', 'updatedAt'
+        ])
+        && data.slug == pageId
+        && isValidSlugId(data.slug)
+        && isValidBoundedString(data.title, 1, 160)
+        && isValidBoundedString(data.description, 0, 600)
+        && data.sections is list && data.sections.size() <= 40
+        && (data.sections.size() == 0 || data.sections[0] is map)
+        && isValidBoundedString(data.seoTitle, 0, 200)
+        && isValidBoundedString(data.seoDescription, 0, 400)
+        && isValidOptionalString(data, 'canonicalUrl', 500)
+        && isValidOptionalString(data, 'ogImage', 1000)
+        && isValidBoundedString(data.updatedBy, 1, 180)
         && data.updatedAt is timestamp;
     }
 
@@ -140,7 +210,7 @@ service cloud.firestore {
           'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'slug', 'number', 'sortOrder', 'status', 'title', 'navigationLabel',
+          'slug', 'number', 'sortOrder', 'status', 'icon', 'title', 'navigationLabel',
           'eyebrow', 'heroHeadlineLines', 'highlightedHeadlineText', 'shortDescription',
           'heroImage', 'heroImageAlt', 'overviewEyebrow', 'overviewHeading',
           'overviewDescription', 'overviewImage', 'overviewImageAlt',
@@ -155,6 +225,7 @@ service cloud.firestore {
         && isValidBoundedString(data.number, 1, 10)
         && data.sortOrder is number
         && isValidStatus(data.status)
+        && isValidOptionalString(data, 'icon', 80)
         && isValidBoundedString(data.title, 1, 140)
         && isValidBoundedString(data.navigationLabel, 1, 80)
         && isValidBoundedString(data.eyebrow, 0, 140)
@@ -168,21 +239,26 @@ service cloud.firestore {
         && data.overviewHeading is list && data.overviewHeading.size() == 2
         && data.overviewHeading[0] is string && data.overviewHeading[0].size() <= 160
         && data.overviewDescription is list && data.overviewDescription.size() <= 12
+        && (data.overviewDescription.size() == 0 || data.overviewDescription[0] is string)
         && isValidBoundedString(data.overviewImage, 0, 1000)
         && isValidBoundedString(data.overviewImageAlt, 0, 400)
         && data.capabilitiesHeading is list && data.capabilitiesHeading.size() == 2
         && data.capabilitiesHeading[0] is string && data.capabilitiesHeading[0].size() <= 160
         && isValidBoundedString(data.capabilitiesIntro, 0, 800)
         && data.capabilities is list && data.capabilities.size() <= 20
+        && (data.capabilities.size() == 0 || data.capabilities[0] is map)
         && data.approachHeading is list && data.approachHeading.size() == 2
         && data.approachHeading[0] is string && data.approachHeading[0].size() <= 160
         && isValidBoundedString(data.approachIntro, 0, 800)
         && data.approach is list && data.approach.size() <= 12
+        && (data.approach.size() == 0 || data.approach[0] is map)
         && data.benefitsHeading is list && data.benefitsHeading.size() == 2
         && data.benefitsHeading[0] is string && data.benefitsHeading[0].size() <= 160
         && isValidBoundedString(data.benefitsIntro, 0, 800)
         && data.benefits is list && data.benefits.size() <= 12
+        && (data.benefits.size() == 0 || data.benefits[0] is map)
         && data.faqs is list && data.faqs.size() <= 20
+        && (data.faqs.size() == 0 || data.faqs[0] is map)
         && data.ctaHeading is list && data.ctaHeading.size() == 2
         && data.ctaHeading[0] is string && data.ctaHeading[0].size() <= 160
         && isValidBoundedString(data.ctaDescription, 0, 800)
@@ -204,7 +280,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'slug', 'number', 'sortOrder', 'status', 'featured', 'featuredOrder',
           'title', 'clientId', 'clientName', 'industry', 'category', 'categories',
-          'services', 'description', 'coverImage', 'coverImageAlt',
+          'services', 'description', 'liveUrl', 'coverImage', 'coverImageAlt',
           'coverPresentation', 'browserLabel', 'gallery', 'year', 'overview',
           'challenge', 'scopeOfWork', 'creativeApproach', 'deliverables',
           'verifiedOutcomes', 'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'
@@ -224,19 +300,22 @@ service cloud.firestore {
         && data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 10
         && data.categories[0] is string && data.categories[0].size() <= 80
         && data.services is list && data.services.size() <= 20
+        && (data.services.size() == 0 || data.services[0] is string)
         && isValidBoundedString(data.description, 0, 800)
+        && isValidOptionalString(data, 'liveUrl', 500)
         && isValidBoundedString(data.coverImage, 0, 1000)
         && isValidBoundedString(data.coverImageAlt, 0, 400)
         && data.coverPresentation in ['artwork', 'website-scroll', 'logo-plate']
         && isValidOptionalString(data, 'browserLabel', 160)
         && data.gallery is list && data.gallery.size() <= 24
+        && (data.gallery.size() == 0 || data.gallery[0] is map)
         && isValidOptionalString(data, 'year', 20)
-        && (!('overview' in data) || (data.overview is list && data.overview.size() <= 12))
+        && (!('overview' in data) || (data.overview is list && data.overview.size() <= 12 && (data.overview.size() == 0 || data.overview[0] is string)))
         && isValidOptionalString(data, 'challenge', 2000)
-        && (!('scopeOfWork' in data) || (data.scopeOfWork is list && data.scopeOfWork.size() <= 24))
-        && (!('creativeApproach' in data) || (data.creativeApproach is list && data.creativeApproach.size() <= 12))
-        && (!('deliverables' in data) || (data.deliverables is list && data.deliverables.size() <= 24))
-        && (!('verifiedOutcomes' in data) || (data.verifiedOutcomes is list && data.verifiedOutcomes.size() <= 16))
+        && (!('scopeOfWork' in data) || (data.scopeOfWork is list && data.scopeOfWork.size() <= 24 && (data.scopeOfWork.size() == 0 || data.scopeOfWork[0] is string)))
+        && (!('creativeApproach' in data) || (data.creativeApproach is list && data.creativeApproach.size() <= 12 && (data.creativeApproach.size() == 0 || data.creativeApproach[0] is string)))
+        && (!('deliverables' in data) || (data.deliverables is list && data.deliverables.size() <= 24 && (data.deliverables.size() == 0 || data.deliverables[0] is string)))
+        && (!('verifiedOutcomes' in data) || (data.verifiedOutcomes is list && data.verifiedOutcomes.size() <= 16 && (data.verifiedOutcomes.size() == 0 || data.verifiedOutcomes[0] is string)))
         && isValidBoundedString(data.seoTitle, 0, 200)
         && isValidBoundedString(data.seoDescription, 0, 400)
         && data.createdAt is timestamp
@@ -270,6 +349,32 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidTestimonial(data, testimonialId) {
+      return data.keys().hasAll([
+          'id', 'clientName', 'designation', 'company', 'quote',
+          'featured', 'visible', 'sortOrder', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'clientName', 'designation', 'company', 'quote', 'rating',
+          'clientLogo', 'featured', 'visible', 'sortOrder', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id == testimonialId
+        && isValidId(data.id)
+        && isValidBoundedString(data.clientName, 1, 120)
+        && isValidBoundedString(data.designation, 0, 120)
+        && isValidBoundedString(data.company, 1, 140)
+        && isValidBoundedString(data.quote, 10, 1500)
+        && (!('rating' in data) || (data.rating is number && data.rating >= 1 && data.rating <= 5))
+        && isValidOptionalString(data, 'clientLogo', 1000)
+        && data.featured is bool
+        && data.visible is bool
+        && data.sortOrder is number
+        && isValidStatus(data.status)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     function isValidArticle(data, articleId) {
       return data.keys().hasAll([
           'slug', 'title', 'category', 'excerpt', 'featuredImage', 'imageAlt',
@@ -278,9 +383,10 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'slug', 'title', 'category', 'excerpt', 'featuredImage', 'imageAlt',
-          'author', 'publishedAt', 'articleUpdatedAt', 'featured', 'featuredOnHome',
-          'status', 'sortOrder', 'introduction', 'sections', 'internalLinks',
-          'seoTitle', 'seoDescription', 'createdAt', 'updatedAt'
+          'author', 'publishedAt', 'articleUpdatedAt', 'scheduledPublishAt',
+          'tags', 'featured', 'featuredOnHome', 'status', 'sortOrder',
+          'introduction', 'sections', 'internalLinks', 'seoTitle',
+          'seoDescription', 'createdAt', 'updatedAt'
         ])
         && data.slug == articleId
         && isValidSlugId(data.slug)
@@ -292,14 +398,18 @@ service cloud.firestore {
         && (!('author' in data) || data.author is map)
         && isValidOptionalString(data, 'publishedAt', 60)
         && isValidOptionalString(data, 'articleUpdatedAt', 60)
+        && isValidOptionalString(data, 'scheduledPublishAt', 60)
+        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15 && (data.tags.size() == 0 || (data.tags[0] is string && data.tags[0].size() <= 50))))
         && (!('featured' in data) || data.featured is bool)
         && (!('featuredOnHome' in data) || data.featuredOnHome is bool)
-        && isValidStatus(data.status)
+        && isValidArticleStatus(data.status)
         && data.sortOrder is number
-        && data.introduction is list && data.introduction.size() >= 1 && data.introduction.size() <= 12
-        && data.introduction[0] is string && data.introduction[0].size() <= 2000
+        && data.introduction is list && data.introduction.size() <= 12
+        && (data.status == 'draft' || data.introduction.size() >= 1)
+        && (data.introduction.size() == 0 || (data.introduction[0] is string && data.introduction[0].size() <= 2000))
         && data.sections is list && data.sections.size() <= 20
-        && (!('internalLinks' in data) || (data.internalLinks is list && data.internalLinks.size() <= 10))
+        && (data.sections.size() == 0 || data.sections[0] is map)
+        && (!('internalLinks' in data) || (data.internalLinks is list && data.internalLinks.size() <= 10 && (data.internalLinks.size() == 0 || data.internalLinks[0] is map)))
         && isValidBoundedString(data.seoTitle, 0, 200)
         && isValidBoundedString(data.seoDescription, 0, 400)
         && data.createdAt is timestamp
@@ -327,7 +437,7 @@ service cloud.firestore {
         && isValidBoundedString(data.projectDetails, 15, 4000)
         && data.privacyConsent == true
         && data.source in ['contact_page', 'lets_talk_modal']
-        && data.status in ['new', 'contacted', 'qualified', 'archived']
+        && data.status in ['new', 'contacted', 'qualified', 'closed', 'archived']
         && isValidBoundedString(data.notes, 0, 4000)
         && data.emailDelivered is bool
         && data.createdAt is timestamp
@@ -341,18 +451,19 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'url', 'storagePath', 'cloudinaryPublicId', 'cloudinaryType',
-          'visibility', 'altText', 'contentType', 'sizeBytes', 'width', 'height',
-          'format', 'folder', 'uploadedBy', 'createdAt', 'updatedAt'
+          'resourceType', 'visibility', 'altText', 'contentType', 'sizeBytes',
+          'width', 'height', 'format', 'folder', 'uploadedBy', 'createdAt', 'updatedAt'
         ])
         && isValidBoundedString(data.name, 1, 160)
         && isValidBoundedString(data.url, 1, 1000)
         && isValidBoundedString(data.storagePath, 1, 500)
         && isValidOptionalString(data, 'cloudinaryPublicId', 500)
         && (!('cloudinaryType' in data) || data.cloudinaryType in ['upload', 'private', 'authenticated'])
+        && (!('resourceType' in data) || data.resourceType in ['image', 'video', 'raw', 'auto'])
         && (!('visibility' in data) || data.visibility in ['published', 'draft'])
         && isValidBoundedString(data.altText, 0, 400)
         && isValidBoundedString(data.contentType, 1, 80)
-        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 10485760
+        && data.sizeBytes is number && data.sizeBytes > 0 && data.sizeBytes <= 52428800
         && (!('width' in data) || (data.width is number && data.width > 0 && data.width <= 20000))
         && (!('height' in data) || (data.height is number && data.height > 0 && data.height <= 20000))
         && isValidOptionalString(data, 'format', 20)
@@ -360,6 +471,44 @@ service cloud.firestore {
         && isValidBoundedString(data.uploadedBy, 1, 180)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorEmail', 'actorRole', 'action',
+          'entityType', 'entityId', 'summary', 'timestamp'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorEmail', 'actorRole', 'action',
+          'entityType', 'entityId', 'summary', 'timestamp'
+        ])
+        && data.actorUid == request.auth.uid
+        && isValidBoundedString(data.actorEmail, 5, 180)
+        && data.actorRole in ['super_admin', 'editor']
+        && (data.actorRole != 'super_admin' || isSuperAdmin())
+        && data.action in [
+          'create', 'update', 'save_draft', 'publish', 'schedule',
+          'unpublish', 'delete', 'invite', 'role_change', 'activate',
+          'deactivate', 'seed', 'media_upload', 'media_delete'
+        ]
+        && data.entityType in [
+          'site_config', 'page', 'service', 'project', 'article',
+          'client', 'testimonial', 'lead', 'media', 'admin',
+          'admin_invite', 'system'
+        ]
+        && isValidBoundedString(data.entityId, 1, 128)
+        && isValidBoundedString(data.summary, 1, 400)
+        && data.timestamp == request.time;
+    }
+
+    function isValidSeedMeta(data, metaId) {
+      return metaId == 'seed'
+        && data.keys().hasAll(['seededBy', 'version', 'counts', 'seededAt'])
+        && data.keys().hasOnly(['seededBy', 'version', 'counts', 'seededAt'])
+        && isValidBoundedString(data.seededBy, 1, 180)
+        && data.version is number && data.version >= 1
+        && data.counts is map && data.counts.keys().size() <= 16
+        && data.seededAt == request.time;
     }
 
     // =========================================================================
@@ -372,10 +521,10 @@ service cloud.firestore {
 
     match /admins/{adminUid} {
       allow get: if isValidId(adminUid) && (
-        isAdmin()
-        || (isVerifiedUser() && request.auth.uid == adminUid)
+        (isVerifiedUser() && request.auth.uid == adminUid)
+        || isSuperAdmin()
       );
-      allow list: if isAdmin();
+      allow list: if isSuperAdmin();
       allow create: if isValidId(adminUid)
         && isValidAdminUser(incoming(), adminUid)
         && incoming().createdAt == request.time
@@ -424,7 +573,7 @@ service cloud.firestore {
     }
 
     match /site_config/{docId} {
-      allow get: if isValidId(docId) && docId in ['global', 'homepage', 'about', 'process', 'navigation', 'seo', 'legal'];
+      allow get: if isValidId(docId) && isValidSiteConfigKey(docId);
       allow list: if resource.data.docKey in ['global', 'homepage', 'about', 'process', 'navigation', 'seo', 'legal'] || isAdmin();
       allow create: if isSignedIn()
         && isValidId(docId)
@@ -439,6 +588,78 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedAt'])
         && isAdmin();
       allow delete: if isSignedIn() && isValidId(docId) && isSuperAdmin();
+
+      // Strictly isolated admin-only draft payloads (never readable publicly)
+      match /drafts/{draftId} {
+        allow get, list: if isAdmin();
+        allow create: if isSignedIn()
+          && isValidId(docId)
+          && isValidId(draftId)
+          && draftId == 'current'
+          && isValidSiteConfigDraft(incoming(), docId)
+          && incoming().updatedAt == request.time
+          && isAdmin();
+        allow update: if isSignedIn()
+          && isValidId(docId)
+          && isValidId(draftId)
+          && draftId == 'current'
+          && isValidSiteConfigDraft(incoming(), docId)
+          && incoming().docKey == existing().docKey
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'updatedBy', 'updatedAt'])
+          && isAdmin();
+        allow delete: if isSignedIn() && isValidId(docId) && isValidId(draftId) && isSuperAdmin();
+      }
+    }
+
+    match /pages/{pageId} {
+      allow get: if isValidSlugId(pageId) && (existing().status == 'published' || isAdmin());
+      allow list: if resource.data.status == 'published' || isAdmin();
+      allow create: if isSignedIn()
+        && isValidSlugId(pageId)
+        && isValidPage(incoming(), pageId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidSlugId(pageId)
+        && isValidPage(incoming(), pageId)
+        && incoming().slug == existing().slug
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'status', 'sections',
+          'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage',
+          'updatedBy', 'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isSignedIn() && isValidSlugId(pageId) && isSuperAdmin();
+
+      // Strictly isolated admin-only page draft payloads (never readable publicly)
+      match /drafts/{draftId} {
+        allow get, list: if isAdmin();
+        allow create: if isSignedIn()
+          && isValidSlugId(pageId)
+          && isValidId(draftId)
+          && draftId == 'current'
+          && isValidPageDraft(incoming(), pageId)
+          && incoming().updatedAt == request.time
+          && isAdmin();
+        allow update: if isSignedIn()
+          && isValidSlugId(pageId)
+          && isValidId(draftId)
+          && draftId == 'current'
+          && isValidPageDraft(incoming(), pageId)
+          && incoming().slug == existing().slug
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'sections',
+            'seoTitle', 'seoDescription', 'canonicalUrl', 'ogImage',
+            'updatedBy', 'updatedAt'
+          ])
+          && isAdmin();
+        allow delete: if isSignedIn() && isValidSlugId(pageId) && isValidId(draftId) && isSuperAdmin();
+      }
     }
 
     match /services/{serviceId} {
@@ -457,7 +678,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'number', 'sortOrder', 'status', 'title', 'navigationLabel',
+          'number', 'sortOrder', 'status', 'icon', 'title', 'navigationLabel',
           'eyebrow', 'heroHeadlineLines', 'highlightedHeadlineText', 'shortDescription',
           'heroImage', 'heroImageAlt', 'overviewEyebrow', 'overviewHeading',
           'overviewDescription', 'overviewImage', 'overviewImageAlt',
@@ -468,7 +689,8 @@ service cloud.firestore {
           'seoTitle', 'seoDescription', 'updatedAt'
         ])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidSlugId(serviceId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidSlugId(serviceId) && isSuperAdmin();
     }
 
     match /projects/{projectId} {
@@ -489,13 +711,14 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'number', 'sortOrder', 'status', 'featured', 'featuredOrder',
           'title', 'clientId', 'clientName', 'industry', 'category', 'categories',
-          'services', 'description', 'coverImage', 'coverImageAlt',
+          'services', 'description', 'liveUrl', 'coverImage', 'coverImageAlt',
           'coverPresentation', 'browserLabel', 'gallery', 'year', 'overview',
           'challenge', 'scopeOfWork', 'creativeApproach', 'deliverables',
           'verifiedOutcomes', 'seoTitle', 'seoDescription', 'updatedAt'
         ])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidSlugId(projectId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidSlugId(projectId) && isSuperAdmin();
     }
 
     match /clients/{clientId} {
@@ -519,10 +742,36 @@ service cloud.firestore {
           'sortOrder', 'status', 'updatedAt'
         ])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidId(clientId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidId(clientId) && isSuperAdmin();
+    }
+
+    match /testimonials/{testimonialId} {
+      allow get: if isValidId(testimonialId) && ((existing().status == 'published' && existing().visible == true) || isAdmin());
+      allow list: if (resource.data.status == 'published' && resource.data.visible == true) || isAdmin();
+      allow create: if isSignedIn()
+        && isValidId(testimonialId)
+        && isValidTestimonial(incoming(), testimonialId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn()
+        && isValidId(testimonialId)
+        && isValidTestimonial(incoming(), testimonialId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName', 'designation', 'company', 'quote', 'rating',
+          'clientLogo', 'featured', 'visible', 'sortOrder', 'status', 'updatedAt'
+        ])
+        && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidId(testimonialId) && isSuperAdmin();
     }
 
     match /articles/{articleId} {
+      // Canonical blog collection — only status == 'published' is publicly visible
       allow get: if isValidSlugId(articleId) && (existing().status == 'published' || isAdmin());
       allow list: if resource.data.status == 'published' || isAdmin();
       allow create: if isSignedIn()
@@ -539,12 +788,14 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'title', 'category', 'excerpt', 'featuredImage', 'imageAlt',
-          'author', 'publishedAt', 'articleUpdatedAt', 'featured', 'featuredOnHome',
-          'status', 'sortOrder', 'introduction', 'sections', 'internalLinks',
-          'seoTitle', 'seoDescription', 'updatedAt'
+          'author', 'publishedAt', 'articleUpdatedAt', 'scheduledPublishAt',
+          'tags', 'featured', 'featuredOnHome', 'status', 'sortOrder',
+          'introduction', 'sections', 'internalLinks', 'seoTitle',
+          'seoDescription', 'updatedAt'
         ])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidSlugId(articleId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidSlugId(articleId) && isSuperAdmin();
     }
 
     match /leads/{leadId} {
@@ -564,7 +815,8 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes', 'updatedAt'])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidId(leadId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidId(leadId) && isSuperAdmin();
     }
 
     match /media/{mediaId} {
@@ -582,11 +834,35 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'name', 'url', 'storagePath', 'cloudinaryPublicId', 'cloudinaryType',
-          'visibility', 'altText', 'folder', 'contentType', 'sizeBytes',
-          'width', 'height', 'format', 'updatedAt'
+          'resourceType', 'visibility', 'altText', 'folder', 'contentType',
+          'sizeBytes', 'width', 'height', 'format', 'updatedAt'
         ])
         && isAdmin();
-      allow delete: if isSignedIn() && isValidId(mediaId) && isAdmin();
+      // Permanent delete restricted strictly to super_admin
+      allow delete: if isSignedIn() && isValidId(mediaId) && isSuperAdmin();
+    }
+
+    match /activity_logs/{logId} {
+      // Immutable audit log — never publicly readable, editable, or deletable
+      // Super admin reads full audit trail; editors can only read their own entries
+      allow get: if isValidId(logId) && (isSuperAdmin() || (isAdmin() && existing().actorUid == request.auth.uid));
+      allow list: if isSuperAdmin() || (isAdmin() && resource.data.actorUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /_meta/{metaId} {
+      // Idempotent seed sentinel — strictly super_admin only, never deletable
+      allow get: if isValidId(metaId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update: if isSignedIn()
+        && isValidId(metaId)
+        && isValidSeedMeta(incoming(), metaId)
+        && isSuperAdmin();
+      allow delete: if false;
     }
   }
 }

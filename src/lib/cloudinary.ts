@@ -1,91 +1,194 @@
-export const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB (Cloudinary Free Tier image limit)
+import type { Auth } from 'firebase/auth';
 
-export const ALLOWED_MEDIA_MIME_TYPES = new Set([
-  'image/webp',
+export interface MediaSignResponse {
+  ok: true;
+  cloudName: string;
+  apiKey: string;
+  timestamp: number;
+  signature: string;
+  folder: string;
+  resourceType: 'image' | 'video' | 'raw';
+  uploadType: 'upload' | 'private' | 'authenticated';
+  maxBytes: number;
+  uploadUrl: string;
+}
+
+export interface UploadedCloudinaryAsset {
+  publicId: string;
+  secureUrl: string;
+  resourceType: 'image' | 'video' | 'raw';
+  uploadType: 'upload' | 'private' | 'authenticated';
+  folder: string;
+  format: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+  contentType: string;
+  originalFilename: string;
+}
+
+const CLIENT_ALLOWED_TYPES = new Set([
   'image/jpeg',
   'image/png',
-  'image/svg+xml',
+  'image/webp',
   'image/avif',
   'image/gif',
+  'image/svg+xml',
+  'application/pdf',
+  'video/mp4',
+  'video/webm',
 ]);
 
-export const DEFAULT_MEDIA_FOLDERS = [
-  'general',
-  'home',
-  'services',
-  'work',
-  'clients',
-  'insights',
-] as const;
-
-export function isCloudinaryUrl(url: string | undefined | null): boolean {
-  if (!url) return false;
-  return /^https:\/\/res\.cloudinary\.com\//.test(url);
+async function getIdToken(authInstance: Auth | null): Promise<string> {
+  const user = authInstance?.currentUser;
+  if (!user) {
+    throw new Error('You must be signed in as an administrator to manage media.');
+  }
+  return user.getIdToken();
 }
 
-function isSvgUrl(url: string): boolean {
-  return /\.svg(?:[?#]|$)/i.test(url);
+export async function fetchMediaServiceStatus(): Promise<{
+  configured: boolean;
+  missingVars: string[];
+}> {
+  const res = await fetch('/api/media/status');
+  const data = (await res.json().catch(() => null)) as {
+    configured?: boolean;
+    missingVars?: string[];
+  } | null;
+  return {
+    configured: Boolean(data?.configured),
+    missingVars: Array.isArray(data?.missingVars) ? data.missingVars : [],
+  };
 }
 
-export function getOptimizedImageUrl(
-  url: string,
-  options?: {
+export async function uploadMediaWithSignature(params: {
+  auth: Auth | null;
+  file: File;
+  folder?: string;
+  visibility?: 'published' | 'draft';
+}): Promise<UploadedCloudinaryAsset> {
+  const { auth, file, folder = 'brand-yatra/media', visibility = 'published' } = params;
+
+  const contentType = (file.type || '').toLowerCase();
+  if (!CLIENT_ALLOWED_TYPES.has(contentType)) {
+    throw new Error(
+      'Unsupported file format. Please upload JPEG, PNG, WebP, AVIF, GIF, SVG, PDF, MP4, or WebM.'
+    );
+  }
+
+  const maxBytes = contentType.startsWith('video/') ? 50 * 1024 * 1024 : 10 * 1024 * 1024;
+  if (file.size <= 0 || file.size > maxBytes) {
+    throw new Error(
+      `File must be smaller than ${Math.round(maxBytes / (1024 * 1024))}MB.`
+    );
+  }
+
+  const token = await getIdToken(auth);
+  const signRes = await fetch('/api/media/sign', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      folder,
+      contentType,
+      sizeBytes: file.size,
+      uploadType: visibility === 'draft' ? 'authenticated' : 'upload',
+    }),
+  });
+
+  const signPayload = (await signRes.json().catch(() => null)) as
+    | MediaSignResponse
+    | { ok: false; message?: string }
+    | null;
+
+  if (!signRes.ok || !signPayload || !signPayload.ok) {
+    throw new Error(
+      (signPayload && 'message' in signPayload && signPayload.message) ||
+        `Unable to sign upload request (HTTP ${signRes.status}).`
+    );
+  }
+
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('api_key', signPayload.apiKey);
+  formData.append('timestamp', String(signPayload.timestamp));
+  formData.append('signature', signPayload.signature);
+  formData.append('folder', signPayload.folder);
+  formData.append('type', signPayload.uploadType);
+
+  const uploadRes = await fetch(signPayload.uploadUrl, {
+    method: 'POST',
+    body: formData,
+  });
+  const uploadPayload = (await uploadRes.json().catch(() => null)) as {
+    public_id?: string;
+    secure_url?: string;
+    resource_type?: string;
+    type?: string;
+    format?: string;
+    bytes?: number;
     width?: number;
     height?: number;
-    quality?: 'auto' | number;
-    format?: 'auto' | 'webp' | 'avif';
-    crop?: 'limit' | 'fill' | 'scale' | 'fit';
-  }
-): string {
-  if (!url || !isCloudinaryUrl(url) || isSvgUrl(url)) {
-    return url;
+    error?: { message?: string };
+  } | null;
+
+  if (!uploadRes.ok || !uploadPayload?.public_id || !uploadPayload?.secure_url) {
+    throw new Error(
+      uploadPayload?.error?.message || `Cloudinary upload failed (HTTP ${uploadRes.status}).`
+    );
   }
 
-  /* Leave private/authenticated signed URLs untouched so their signature stays valid */
-  if (/\/image\/(private|authenticated)\/s--[^/]+--/.test(url)) {
-    return url;
-  }
-
-  const marker = '/image/upload/';
-  const idx = url.indexOf(marker);
-  if (idx === -1) return url;
-
-  const parts: string[] = [];
-  parts.push(`f_${options?.format || 'auto'}`);
-  parts.push(`q_${options?.quality ?? 'auto'}`);
-  if (options?.width && options.width > 0) {
-    parts.push(`w_${Math.round(options.width)}`);
-  }
-  if (options?.height && options.height > 0) {
-    parts.push(`h_${Math.round(options.height)}`);
-  }
-  if (options?.crop || options?.width || options?.height) {
-    parts.push(`c_${options?.crop || 'limit'}`);
-  }
-  const transform = parts.join(',');
-
-  const prefix = url.slice(0, idx + marker.length);
-  const rest = url.slice(idx + marker.length);
-
-  /* Replace existing leading f_auto/q_auto transform segment if present */
-  const versionMatch = rest.match(/(v\d+\/.*)$/);
-  if (versionMatch && !rest.startsWith('v')) {
-    return `${prefix}${transform}/${versionMatch[1]}`;
-  }
-  return `${prefix}${transform}/${rest}`;
+  return {
+    publicId: uploadPayload.public_id,
+    secureUrl: uploadPayload.secure_url,
+    resourceType: signPayload.resourceType,
+    uploadType: signPayload.uploadType,
+    folder: signPayload.folder,
+    format: String(uploadPayload.format || ''),
+    bytes: Number(uploadPayload.bytes || file.size),
+    width: typeof uploadPayload.width === 'number' ? uploadPayload.width : undefined,
+    height: typeof uploadPayload.height === 'number' ? uploadPayload.height : undefined,
+    contentType,
+    originalFilename: file.name,
+  };
 }
 
-export function getResponsiveSrcSet(
-  url: string,
-  widths: number[] = [480, 768, 1280, 1920]
-): string | undefined {
-  if (!url || !isCloudinaryUrl(url) || isSvgUrl(url)) {
-    return undefined;
+export async function deleteMediaAssetServer(params: {
+  auth: Auth | null;
+  publicId: string;
+  resourceType?: 'image' | 'video' | 'raw';
+  uploadType?: 'upload' | 'private' | 'authenticated';
+  mediaId?: string;
+}): Promise<{ ok: true; result: string; metadataDeleted: boolean }> {
+  const token = await getIdToken(params.auth);
+  const res = await fetch('/api/media/delete', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      publicId: params.publicId,
+      resourceType: params.resourceType || 'image',
+      uploadType: params.uploadType || 'upload',
+      ...(params.mediaId ? { mediaId: params.mediaId } : {}),
+    }),
+  });
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    result?: string;
+    metadataDeleted?: boolean;
+    message?: string;
+  } | null;
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.message || `Failed to delete asset (HTTP ${res.status}).`);
   }
-  if (/\/image\/(private|authenticated)\/s--[^/]+--/.test(url)) {
-    return undefined;
-  }
-  return widths
-    .map((w) => `${getOptimizedImageUrl(url, { width: w, crop: 'limit' })} ${w}w`)
-    .join(', ');
+  return {
+    ok: true,
+    result: data.result || 'ok',
+    metadataDeleted: Boolean(data.metadataDeleted),
+  };
 }
