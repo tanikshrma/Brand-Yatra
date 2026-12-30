@@ -6,12 +6,12 @@ import {
   ArticleData,
   calculateReadingTimeMinutes,
   getArticleHref,
-  getRelatedArticles,
 } from '../data/articles';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useGlobalInteractions } from '../components/ui/GlobalInteractions';
 import { ResilientImage } from '../components/ui/ResilientImage';
-import { useGSAPReveal } from '../components/animations/gsapHooks';
+import { useGSAPReveal, useParallax, useTextReveal } from '../components/animations/gsapHooks';
 import { ArticleContent } from '../components/insights/ArticleContent';
 import { RelatedArticles } from '../components/insights/RelatedArticles';
 
@@ -19,7 +19,7 @@ const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 interface ArticleDetailPageProps {
-  article: ArticleData;
+  article: ArticleData & { articleUpdatedAt?: string };
   onNavigate: (path: AppRoute, hash?: string) => void;
   onStartProject: (preselectedService?: string) => void;
 }
@@ -29,6 +29,7 @@ export function ArticleDetailPage({
   onNavigate,
   onStartProject,
 }: ArticleDetailPageProps) {
+  const { articles, siteConfig } = useCms();
   const { isHeroReady } = useGlobalInteractions();
   const heroTlRef = useRef<gsap.core.Timeline | null>(null);
 
@@ -37,19 +38,29 @@ export function ArticleDetailPage({
   const metaRowRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLHeadingElement | null>(null);
   const imageWrapRef = useRef<HTMLDivElement | null>(null);
-  const footerCtaRef = useRef<HTMLDivElement | null>(null);
+  const heroImgParallaxRef = useRef<HTMLDivElement | null>(null);
+  const footerCtaHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const footerCtaCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const footerCtaActionsRef = useRef<HTMLDivElement | null>(null);
 
-  useGSAPReveal(footerCtaRef, { y: 22, duration: 0.85, start: 'top 88%' });
+  useParallax(heroImgParallaxRef, { yPercent: -7 });
+  useTextReveal(footerCtaHeadingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(footerCtaCopyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(footerCtaActionsRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
   const readingMinutes = useMemo(
     () => calculateReadingTimeMinutes(article),
     [article]
   );
 
-  const relatedArticles = useMemo(
-    () => getRelatedArticles(article, 3),
-    [article]
-  );
+  const relatedArticles = useMemo(() => {
+    const published = articles.filter(
+      (a) => a.status === 'published' && a.slug !== article.slug
+    );
+    const sameCategory = published.filter((a) => a.category === article.category);
+    const rest = published.filter((a) => a.category !== article.category);
+    return [...sameCategory, ...rest].slice(0, 3);
+  }, [articles, article]);
 
   /* Calm Editorial Header Entrance */
   useIsomorphicLayoutEffect(() => {
@@ -144,7 +155,7 @@ export function ArticleDetailPage({
       },
       publisher: {
         '@type': 'Organization',
-        name: 'Brand Yatra',
+        name: siteConfig.global.brandName,
       },
       author: article.author
         ? {
@@ -154,15 +165,16 @@ export function ArticleDetailPage({
           }
         : {
             '@type': 'Organization',
-            name: 'Brand Yatra',
+            name: siteConfig.global.brandName,
           },
     };
 
     if (article.publishedAt) {
       articleSchema.datePublished = article.publishedAt;
     }
-    if (article.updatedAt) {
-      articleSchema.dateModified = article.updatedAt;
+    const modifiedDate = article.articleUpdatedAt || article.updatedAt;
+    if (modifiedDate) {
+      articleSchema.dateModified = modifiedDate;
     }
 
     const breadcrumbSchema = {
@@ -191,7 +203,7 @@ export function ArticleDetailPage({
     };
 
     return JSON.stringify([articleSchema, breadcrumbSchema]);
-  }, [article]);
+  }, [article, siteConfig.global.brandName]);
 
   return (
     <article className="bg-[#0D0D0D] text-white">
@@ -303,14 +315,16 @@ export function ArticleDetailPage({
             ref={imageWrapRef}
             className="mt-12 lg:mt-16 relative aspect-[16/9] lg:aspect-[21/9] w-full overflow-hidden bg-[#171717]"
           >
-            <ResilientImage
-              src={article.featuredImage}
-              alt={article.imageAlt}
-              fallbackLabel={article.title}
-              loading="eager"
-              decoding="async"
-              className="w-full h-full object-cover"
-            />
+            <div ref={heroImgParallaxRef} className="w-full h-full scale-[1.06]">
+              <ResilientImage
+                src={article.featuredImage}
+                alt={article.imageAlt}
+                fallbackLabel={article.title}
+                loading="eager"
+                decoding="async"
+                className="w-full h-full object-cover"
+              />
+            </div>
           </div>
         </div>
       </header>
@@ -332,22 +346,38 @@ export function ArticleDetailPage({
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={footerCtaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7">
-              <h2 className="font-heading text-[48px] sm:text-[66px] lg:text-[82px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                READY TO TURN INSIGHT
-                <br />
-                INTO ACTION?
+              <h2
+                ref={footerCtaHeadingRef}
+                className="font-heading text-[48px] sm:text-[66px] lg:text-[82px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              >
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    READY TO TURN INSIGHT
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    INTO ACTION?
+                  </span>
+                </span>
               </h2>
 
-              <p className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[510px] mt-5">
+              <p
+                ref={footerCtaCopyRef}
+                className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[510px] mt-5"
+              >
                 Partner with Brand Yatra across branding, websites, content and digital
                 marketing built for meaningful business growth.
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+            <div
+              ref={footerCtaActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"

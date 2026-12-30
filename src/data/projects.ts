@@ -1,4 +1,4 @@
-import { ClientRecord, getClientById } from './clients';
+import { type ClientRecord, getClientById } from './clients.ts';
 
 export type PortfolioCategory =
   | 'Branding'

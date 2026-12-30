@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { Plus } from 'lucide-react';
 import { ServiceFAQItem, ServicePageData } from '../../data/services';
-import { useStaggerReveal, useTextReveal } from '../animations/gsapHooks';
+import {
+  useGSAPReveal,
+  useStaggerReveal,
+  useTextReveal,
+} from '../animations/gsapHooks';
 
 interface FAQAccordionItemProps {
   item: ServiceFAQItem;
@@ -141,14 +145,16 @@ interface ServiceFAQProps {
 
 export function ServiceFAQ({ service }: ServiceFAQProps) {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const introRef = useRef<HTMLParagraphElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setOpenIndex(0);
   }, [service.slug]);
 
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.82 });
+  useGSAPReveal(introRef, { y: 16, duration: 0.72, delay: 0.08 });
   useStaggerReveal(listRef, { y: 18, stagger: 0.07, duration: 0.75 });
 
   return (
@@ -160,24 +166,32 @@ export function ServiceFAQ({ service }: ServiceFAQProps) {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
           {/* Left Sticky Editorial Heading */}
           <div className="lg:col-span-5">
-            <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-              FREQUENTLY ASKED QUESTIONS
-            </span>
-
-            <h2 ref={headingRef} className="heading-section text-white">
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block">
-                  Common questions
-                </span>
+            <div ref={headerRef}>
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
+                FREQUENTLY ASKED QUESTIONS
               </span>
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block text-[#A8A8A8]">
-                  about {service.title}.
-                </span>
-              </span>
-            </h2>
 
-            <p className="text-[16px] leading-[1.62] text-[#A8A8A8] mt-6 max-w-[400px]">
+              <h2 className="heading-section text-white">
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    Common questions
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block text-[#A8A8A8]">
+                    about {service.title}.
+                  </span>
+                </span>
+              </h2>
+            </div>
+
+            <p
+              ref={introRef}
+              className="text-[16px] leading-[1.62] text-[#A8A8A8] mt-6 max-w-[400px]"
+            >
               Straightforward answers on how we scope, execute and collaborate on{' '}
               {service.title.toLowerCase()} engagements.
             </p>

@@ -1,7 +1,8 @@
 import { useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
+import { useCms } from '../../context/CmsContext';
 import { BrandButton } from '../ui/BrandButton';
-import { useGSAPReveal } from '../animations/gsapHooks';
+import { useGSAPReveal, useTextReveal } from '../animations/gsapHooks';
 
 interface ProjectCTAProps {
   onStartProject: () => void;
@@ -9,9 +10,15 @@ interface ProjectCTAProps {
 }
 
 export function ProjectCTA({ onStartProject, onNavigateAbout }: ProjectCTAProps) {
-  const bannerRef = useRef<HTMLDivElement | null>(null);
+  const { siteConfig } = useCms();
+  const ctaCfg = siteConfig.homepage.ctaSection;
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const copyRef = useRef<HTMLParagraphElement | null>(null);
+  const ctaColRef = useRef<HTMLDivElement | null>(null);
 
-  useGSAPReveal(bannerRef, { y: 22, duration: 0.85, start: 'top 90%' });
+  useTextReveal(headingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(copyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(ctaColRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
   return (
     <section
@@ -19,24 +26,39 @@ export function ProjectCTA({ onStartProject, onNavigateAbout }: ProjectCTAProps)
       data-cursor-theme="yellow"
       className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
     >
-      <div ref={bannerRef} className="by-container">
+      <div className="by-container">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
           <div className="lg:col-span-7">
-            <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-              READY TO GROW
-              <br />
-              YOUR BUSINESS?
+            <h2
+              ref={headingRef}
+              className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+            >
+              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                <span data-reveal-line className="block">
+                  {ctaCfg.headingLine1}
+                </span>
+              </span>
+              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                <span data-reveal-line className="block">
+                  {ctaCfg.headingLine2}
+                </span>
+              </span>
             </h2>
 
-            <p className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[500px] mt-5">
-              Need a website, stronger brand identity or more local leads? Tell us
-              your goals and we&apos;ll share a practical plan.
+            <p
+              ref={copyRef}
+              className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[500px] mt-5"
+            >
+              {ctaCfg.description}
             </p>
           </div>
 
-          <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+          <div
+            ref={ctaColRef}
+            className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+          >
             <BrandButton variant="dark" size="lg" onClick={onStartProject}>
-              Start Your Project
+              {ctaCfg.primaryCtaLabel}
             </BrandButton>
 
             <button
@@ -44,7 +66,7 @@ export function ProjectCTA({ onStartProject, onNavigateAbout }: ProjectCTAProps)
               onClick={onNavigateAbout}
               className="group inline-flex items-center gap-2 text-[14.5px] font-semibold text-[#0D0D0D] border-b border-[#0D0D0D]/40 hover:border-[#0D0D0D] pb-1 transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#0D0D0D]"
             >
-              <span>About Brand Yatra</span>
+              <span>{ctaCfg.secondaryCtaLabel}</span>
               <ArrowUpRight className="w-4 h-4 stroke-[2.3] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </button>
           </div>

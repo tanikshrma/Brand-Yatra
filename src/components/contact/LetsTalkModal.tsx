@@ -15,6 +15,8 @@ import {
   normalizePreselectedService,
   validateContactPayload,
 } from '../../data/contact';
+import { createPublicLead } from '../../cms/service';
+import { isFirebaseConfigured } from '../../lib/firebase';
 import { BrandButton } from '../ui/BrandButton';
 import { BrandCheckbox, BrandSelect } from '../ui/BrandFormControls';
 import { useSmoothScroll } from '../animations/SmoothScrollProvider';
@@ -265,6 +267,7 @@ export function LetsTalkModal({
           projectDetails,
           privacyConsent,
           website: websiteHoneypot,
+          source: 'lets_talk_modal',
         }),
       });
 
@@ -272,6 +275,8 @@ export function LetsTalkModal({
         ok?: boolean;
         code?: string;
         message?: string;
+        emailDelivered?: boolean;
+        serverPersisted?: boolean;
         fieldErrors?: ContactFieldErrors;
       } | null;
 
@@ -285,18 +290,31 @@ export function LetsTalkModal({
         return;
       }
 
+      const isHoneypotTriggered = Boolean(websiteHoneypot.trim());
       if (!response.ok || !payload?.ok) {
         const serverMsg =
           payload?.code === 'RATE_LIMITED' && payload.message
             ? payload.message
-            : payload?.code === 'EMAIL_NOT_CONFIGURED'
-              ? 'Online inquiry delivery is not yet configured in this environment. Please try again later.'
-              : "We couldn't send your inquiry right now. Please try again shortly.";
+            : "We couldn't send your inquiry right now. Please try again shortly.";
         setSubmissionStatus({
           state: 'error',
           message: serverMsg,
         });
         return;
+      }
+
+      if (!isHoneypotTriggered && !payload.serverPersisted && isFirebaseConfigured) {
+        await createPublicLead({
+          fullName,
+          email,
+          phone,
+          company,
+          service,
+          budget,
+          projectDetails,
+          source: 'lets_talk_modal',
+          emailDelivered: Boolean(payload.emailDelivered),
+        });
       }
 
       setFullName('');

@@ -1,7 +1,10 @@
-import { useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight } from 'lucide-react';
-import { INSIGHTS_ARTICLES } from '../../data/site';
+import { calculateReadingTimeMinutes } from '../../data/articles';
 import { AppRoute } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
 import { BrandButton } from '../ui/BrandButton';
 import { ResilientImage } from '../ui/ResilientImage';
 import {
@@ -10,18 +13,70 @@ import {
   useTextReveal,
 } from '../animations/gsapHooks';
 
+gsap.registerPlugin(ScrollTrigger);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
 interface InsightsProps {
   onNavigate: (path: AppRoute, hash?: string) => void;
 }
 
 export function Insights({ onNavigate }: InsightsProps) {
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const { siteConfig, articles } = useCms();
+  const insightsCfg = siteConfig.homepage.insightsSection;
+
+  const publishedArticles = articles.filter((a) => a.status === 'published');
+  const homePinned = publishedArticles.filter((a) => a.featuredOnHome);
+  const displayedArticles = (
+    homePinned.length > 0 ? homePinned : publishedArticles
+  ).slice(0, 3);
+
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const ctaRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.8 });
   useGSAPReveal(ctaRef, { y: 16, duration: 0.75, delay: 0.1 });
-  useStaggerReveal(gridRef, { y: 24, stagger: 0.1, duration: 0.8 });
+  useStaggerReveal(gridRef, {
+    y: 24,
+    stagger: 0.08,
+    duration: 0.8,
+    individualTrigger: true,
+  });
+
+  useIsomorphicLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const ctx = gsap.context(() => {
+      const thumbs = grid.querySelectorAll<HTMLElement>('[data-insight-thumb]');
+      thumbs.forEach((thumb) => {
+        gsap.fromTo(
+          thumb,
+          { clipPath: 'inset(8% 0% 8% 0%)' },
+          {
+            clipPath: 'inset(0% 0% 0% 0%)',
+            duration: 0.9,
+            ease: 'power3.out',
+            clearProps: 'clipPath',
+            scrollTrigger: {
+              trigger: thumb,
+              start: 'top 90%',
+              toggleActions: 'play none none reverse',
+            },
+          }
+        );
+      });
+    }, grid);
+
+    return () => ctx.revert();
+  }, []);
 
   return (
     <section
@@ -32,19 +87,22 @@ export function Insights({ onNavigate }: InsightsProps) {
       <div className="by-container">
         {/* 12-Column Editorial Header */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end mb-14 lg:mb-20">
-          <div className="lg:col-span-8">
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-              INSIGHTS &amp; GUIDES
+          <div ref={headerRef} className="lg:col-span-8">
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+            >
+              {insightsCfg.eyebrow}
             </span>
-            <h2 ref={headingRef} className="heading-section text-[#0D0D0D]">
+            <h2 className="heading-section text-[#0D0D0D]">
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  Simple guides.
+                  {insightsCfg.headingLine1}
                 </span>
               </span>
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block text-[#0D0D0D]/75">
-                  Smarter business growth.
+                  {insightsCfg.headingLine2}
                 </span>
               </span>
             </h2>
@@ -59,7 +117,7 @@ export function Insights({ onNavigate }: InsightsProps) {
               size="md"
               onClick={() => onNavigate('/insights')}
             >
-              Explore All Insights
+              {insightsCfg.ctaLabel}
             </BrandButton>
           </div>
         </div>
@@ -69,11 +127,12 @@ export function Insights({ onNavigate }: InsightsProps) {
           ref={gridRef}
           className="grid grid-cols-1 md:grid-cols-3 gap-8 lg:gap-10"
         >
-          {INSIGHTS_ARTICLES.map((article) => {
+          {displayedArticles.map((article) => {
             const href = `/insights/${article.slug}`;
+            const readTime = `${calculateReadingTimeMinutes(article)} Min Read`;
             return (
               <article
-                key={article.id}
+                key={article.slug}
                 data-stagger-item
                 className="flex flex-col border-t border-[#0D0D0D]/15 pt-6"
               >
@@ -87,9 +146,12 @@ export function Insights({ onNavigate }: InsightsProps) {
                   aria-label={`Read article: ${article.title}`}
                   className="group flex flex-col flex-1 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0D0D0D]"
                 >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#E5E3DD]">
+                  <div
+                    data-insight-thumb
+                    className="relative aspect-[4/3] w-full overflow-hidden bg-[#E5E3DD]"
+                  >
                     <ResilientImage
-                      src={article.image}
+                      src={article.featuredImage}
                       alt={article.imageAlt}
                       className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.035]"
                     />
@@ -99,7 +161,7 @@ export function Insights({ onNavigate }: InsightsProps) {
                     <div className="flex items-center gap-2.5 mb-3 eyebrow-label text-[#0D0D0D]/55">
                       <span>{article.category}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{article.readTime}</span>
+                      <span>{readTime}</span>
                     </div>
 
                     <h3 className="font-heading text-[26px] lg:text-[30px] tracking-[0.018em] leading-[1.06] text-[#0D0D0D] group-hover:translate-x-1 transition-transform duration-300">

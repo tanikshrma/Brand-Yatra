@@ -5,6 +5,7 @@ import { PortfolioProject, getProjectHref } from '../../data/projects';
 import { ProjectCoverVisual } from './ProjectCoverVisual';
 import {
   useGSAPReveal,
+  useImageReveal,
   useParallax,
   useTextReveal,
 } from '../animations/gsapHooks';
@@ -18,14 +19,14 @@ export function FeaturedCaseStudy({
   project,
   onNavigate,
 }: FeaturedCaseStudyProps) {
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const copyWrapRef = useRef<HTMLDivElement | null>(null);
   const imageWrapRef = useRef<HTMLDivElement | null>(null);
   const imageParallaxRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(headingRef, { stagger: 0.09, duration: 0.84 });
+  useTextReveal(headerRef, { stagger: 0.09, duration: 0.84 });
   useGSAPReveal(copyWrapRef, { y: 20, duration: 0.8, delay: 0.1 });
-  useGSAPReveal(imageWrapRef, { clipReveal: true, start: 'top 84%' });
+  useImageReveal(imageWrapRef, { start: 'top 86%' });
   useParallax(imageParallaxRef, { yPercent: -6 });
 
   const href = getProjectHref(project.slug);
@@ -39,22 +40,27 @@ export function FeaturedCaseStudy({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
           {/* Left Editorial Narrative Column */}
           <div className="lg:col-span-5">
-            <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-              FEATURED CASE STUDY
-            </span>
+            <div ref={headerRef}>
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
+                FEATURED CASE STUDY
+              </span>
 
-            <h2 ref={headingRef} className="heading-section text-white">
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block">
-                  CREATIVE THINKING.
+              <h2 className="heading-section text-white">
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    CREATIVE THINKING.
+                  </span>
                 </span>
-              </span>
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block text-white/85">
-                  PURPOSEFUL EXECUTION.
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block text-white/85">
+                    PURPOSEFUL EXECUTION.
+                  </span>
                 </span>
-              </span>
-            </h2>
+              </h2>
+            </div>
 
             <div ref={copyWrapRef} className="mt-8 pt-7 border-t border-white/[0.1]">
               <h3 className="font-heading text-[32px] sm:text-[38px] leading-none tracking-[0.02em] text-white">

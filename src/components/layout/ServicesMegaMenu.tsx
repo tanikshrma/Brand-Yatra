@@ -1,9 +1,9 @@
 import { useEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ArrowUpRight } from 'lucide-react';
+import { useCms } from '../../context/CmsContext';
 import {
   AppRoute,
-  SERVICES_LIST,
   ServicePageData,
   getServiceHref,
 } from '../../data/services';
@@ -25,9 +25,11 @@ export function ServicesMegaMenu({
 }: ServicesMegaMenuProps) {
   const menuWrapRef = useRef<HTMLDivElement | null>(null);
   const hasMountedRef = useRef(false);
+  const { services } = useCms();
 
-  const leftColumn = SERVICES_LIST.slice(0, 6);
-  const rightColumn = SERVICES_LIST.slice(6, 12);
+  const splitIdx = Math.ceil(services.length / 2);
+  const leftColumn = services.slice(0, splitIdx);
+  const rightColumn = services.slice(splitIdx);
 
   useEffect(() => {
     const el = menuWrapRef.current;

@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { ServicePageData } from '../../data/services';
 import { ResilientImage } from '../ui/ResilientImage';
 import {
-  useGSAPReveal,
+  useImageReveal,
   useParallax,
   useStaggerReveal,
   useTextReveal,
@@ -15,12 +15,12 @@ interface ServiceOverviewProps {
 export function ServiceOverview({ service }: ServiceOverviewProps) {
   const imageWrapRef = useRef<HTMLDivElement | null>(null);
   const imageParallaxRef = useRef<HTMLDivElement | null>(null);
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const copyRef = useRef<HTMLDivElement | null>(null);
 
-  useGSAPReveal(imageWrapRef, { clipReveal: true, start: 'top 84%' });
+  useImageReveal(imageWrapRef, { start: 'top 86%' });
   useParallax(imageParallaxRef, { yPercent: -5 });
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.82 });
   useStaggerReveal(copyRef, { y: 18, stagger: 0.09, duration: 0.78 });
 
   return (
@@ -52,22 +52,27 @@ export function ServiceOverview({ service }: ServiceOverviewProps) {
 
           {/* Right Split Editorial Overview Copy */}
           <div className="lg:col-span-7">
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-              {service.overviewEyebrow}
-            </span>
+            <div ref={headerRef}>
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {service.overviewEyebrow}
+              </span>
 
-            <h2 ref={headingRef} className="heading-section text-[#0D0D0D]">
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block">
-                  {service.overviewHeading[0]}
+              <h2 className="heading-section text-[#0D0D0D]">
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {service.overviewHeading[0]}
+                  </span>
                 </span>
-              </span>
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block text-[#0D0D0D]/75">
-                  {service.overviewHeading[1]}
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block text-[#0D0D0D]/75">
+                    {service.overviewHeading[1]}
+                  </span>
                 </span>
-              </span>
-            </h2>
+              </h2>
+            </div>
 
             <div
               ref={copyRef}

@@ -5,7 +5,6 @@ import {
   CheckCircle2,
   Loader2,
 } from 'lucide-react';
-import { SITE_CONFIG } from '../../data/site';
 import { AppRoute } from '../../data/services';
 import {
   CONTACT_BUDGET_OPTIONS,
@@ -15,6 +14,9 @@ import {
   normalizePreselectedService,
   validateContactPayload,
 } from '../../data/contact';
+import { useCms } from '../../context/CmsContext';
+import { createPublicLead } from '../../cms/service';
+import { isFirebaseConfigured } from '../../lib/firebase';
 import { BrandButton } from '../ui/BrandButton';
 import { BrandCheckbox, BrandSelect } from '../ui/BrandFormControls';
 import { useGSAPReveal, useTextReveal } from '../animations/gsapHooks';
@@ -36,11 +38,13 @@ function isUnverifiedPlaceholder(value: string): boolean {
 }
 
 export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
-  const leftHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const { siteConfig } = useCms();
+  const { contact, socials } = siteConfig.global;
+  const leftHeaderRef = useRef<HTMLDivElement | null>(null);
   const leftDetailsRef = useRef<HTMLDivElement | null>(null);
   const formContainerRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(leftHeadingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(leftHeaderRef, { stagger: 0.08, duration: 0.8 });
   useGSAPReveal(leftDetailsRef, { y: 20, duration: 0.8, delay: 0.08 });
   useGSAPReveal(formContainerRef, { y: 24, duration: 0.85, start: 'top 86%' });
 
@@ -117,6 +121,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
           projectDetails,
           privacyConsent,
           website: websiteHoneypot,
+          source: 'contact_page',
         }),
       });
 
@@ -124,7 +129,8 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
         ok?: boolean;
         code?: string;
         message?: string;
-        missingVars?: string[];
+        emailDelivered?: boolean;
+        serverPersisted?: boolean;
         fieldErrors?: ContactFieldErrors;
       } | null;
 
@@ -134,11 +140,10 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
         return;
       }
 
+      const isHoneypotTriggered = Boolean(websiteHoneypot.trim());
       if (!response.ok || !payload?.ok) {
         const serverMsg =
-          (payload?.code === 'RATE_LIMITED' ||
-            payload?.code === 'EMAIL_NOT_CONFIGURED') &&
-          payload.message
+          payload?.code === 'RATE_LIMITED' && payload.message
             ? payload.message
             : "We couldn't send your inquiry right now. Please try again or contact us by email.";
         setSubmissionStatus({
@@ -148,7 +153,21 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
         return;
       }
 
-      /* Clear form fields ONLY after confirmed provider acceptance */
+      if (!isHoneypotTriggered && !payload.serverPersisted && isFirebaseConfigured) {
+        await createPublicLead({
+          fullName,
+          email,
+          phone,
+          company,
+          service,
+          budget,
+          projectDetails,
+          source: 'contact_page',
+          emailDelivered: Boolean(payload.emailDelivered),
+        });
+      }
+
+      /* Clear form fields ONLY after confirmed persistence/delivery */
       setFullName('');
       setEmail('');
       setPhone('');
@@ -172,7 +191,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
     }
   };
 
-  const configuredSocials = Object.entries(SITE_CONFIG.socials || {}).filter(
+  const configuredSocials = Object.entries(socials || {}).filter(
     ([, url]) => typeof url === 'string' && url.trim().length > 0
   );
 
@@ -200,25 +219,27 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
               LEFT COLUMN (38%): Editorial Introduction & Verified Details
              =============================================================== */}
           <div>
-            <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-              START A CONVERSATION
-            </span>
+            <div ref={leftHeaderRef}>
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
+                START A CONVERSATION
+              </span>
 
-            <h2
-              ref={leftHeadingRef}
-              className="font-heading text-[50px] sm:text-[64px] lg:text-[76px] leading-[0.93] tracking-[0.015em] uppercase text-white"
-            >
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block">
-                  BIG IDEAS
+              <h2 className="font-heading text-[50px] sm:text-[64px] lg:text-[76px] leading-[0.93] tracking-[0.015em] uppercase text-white">
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    BIG IDEAS
+                  </span>
                 </span>
-              </span>
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block text-[#F8C311]">
-                  START HERE.
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block text-[#F8C311]">
+                    START HERE.
+                  </span>
                 </span>
-              </span>
-            </h2>
+              </h2>
+            </div>
 
             <p className="mt-6 text-[16px] leading-[1.66] text-[#A8A8A8] max-w-[430px]">
               Whether you&apos;re launching a brand, building a website or looking to
@@ -235,10 +256,10 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                   EMAIL
                 </span>
                 <a
-                  href={`mailto:${SITE_CONFIG.contact.email}`}
+                  href={`mailto:${contact.email}`}
                   className="text-[18px] sm:text-[20px] font-medium text-white hover:text-[#F8C311] transition-colors break-words focus-visible:outline-2 focus-visible:outline-[#F8C311]"
                 >
-                  {SITE_CONFIG.contact.email}
+                  {contact.email}
                 </a>
               </div>
 
@@ -246,16 +267,16 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                 <span className="eyebrow-label text-white/45 block mb-2.5">
                   PHONE
                 </span>
-                {isUnverifiedPlaceholder(SITE_CONFIG.contact.phone) ? (
+                {isUnverifiedPlaceholder(contact.phone) ? (
                   <p className="text-[15.5px] text-[#A8A8A8]">
                     Direct phone consultation scheduled upon project inquiry
                   </p>
                 ) : (
                   <a
-                    href={`tel:${SITE_CONFIG.contact.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${contact.phone.replace(/\s+/g, '')}`}
                     className="text-[18px] font-medium text-white hover:text-[#F8C311] transition-colors tabular-nums"
                   >
-                    {SITE_CONFIG.contact.phone}
+                    {contact.phone}
                   </a>
                 )}
               </div>
@@ -265,9 +286,9 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                   LOCATION
                 </span>
                 <p className="text-[15.5px] text-white/90">
-                  {isUnverifiedPlaceholder(SITE_CONFIG.contact.location)
+                  {isUnverifiedPlaceholder(contact.location)
                     ? 'Collaborating remotely & on-site with brands across India and globally'
-                    : SITE_CONFIG.contact.location}
+                    : contact.location}
                 </p>
               </div>
 
@@ -643,10 +664,10 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                       <p className="mt-1.5 text-[13px] text-[#A8A8A8]">
                         Direct email:{' '}
                         <a
-                          href={`mailto:${SITE_CONFIG.contact.email}`}
+                          href={`mailto:${contact.email}`}
                           className="text-[#F8C311] underline underline-offset-4 hover:text-white"
                         >
-                          {SITE_CONFIG.contact.email}
+                          {contact.email}
                         </a>
                       </p>
                     </div>

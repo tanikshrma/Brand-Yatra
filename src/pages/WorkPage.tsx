@@ -14,9 +14,8 @@ import { AppRoute, ServiceSlug, getServiceHref } from '../data/services';
 import {
   PORTFOLIO_FILTERS,
   PortfolioFilterCategory,
-  getFeaturedProjects,
-  getPublishedProjects,
 } from '../data/projects';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useGlobalInteractions } from '../components/ui/GlobalInteractions';
 import { useSmoothScroll } from '../components/animations/SmoothScrollProvider';
@@ -95,6 +94,7 @@ const PROJECT_APPROACH_STATEMENTS = [
 ];
 
 export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
+  const { projects } = useCms();
   const [activeCategory, setActiveCategory] =
     useState<PortfolioFilterCategory>('All Work');
 
@@ -112,19 +112,24 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
   const heroScrollCueRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 05: Creative Expertise Refs */
-  const expertiseHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const expertiseHeaderRef = useRef<HTMLDivElement | null>(null);
   const expertiseIntroRef = useRef<HTMLParagraphElement | null>(null);
   const expertiseGridRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 06: Approach Refs */
-  const approachHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const approachHeaderRef = useRef<HTMLDivElement | null>(null);
   const approachIntroRef = useRef<HTMLParagraphElement | null>(null);
   const approachListRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 07: Project CTA Refs */
-  const ctaRef = useRef<HTMLDivElement | null>(null);
+  const ctaHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const ctaCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const ctaActionsRef = useRef<HTMLDivElement | null>(null);
 
-  const publishedProjects = useMemo(() => getPublishedProjects(), []);
+  const publishedProjects = useMemo(
+    () => projects.filter((p) => p.status === 'published'),
+    [projects]
+  );
 
   /* Compute counts & filtered published projects in React state without page reload */
   const projectCounts = useMemo(() => {
@@ -146,7 +151,11 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
   }, [activeCategory, publishedProjects]);
 
   const featuredCaseStudy = useMemo(
-    () => getFeaturedProjects()[0] ?? publishedProjects[0],
+    () =>
+      publishedProjects
+        .filter((p) => p.featured)
+        .sort((a, b) => (a.featuredOrder ?? 99) - (b.featuredOrder ?? 99))[0] ??
+      publishedProjects[0],
     [publishedProjects]
   );
 
@@ -246,15 +255,17 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
   }, [isHeroReady]);
 
   /* Sections 05, 06 & 07 Scroll Animations */
-  useTextReveal(expertiseHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(expertiseHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(expertiseIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
   useStaggerReveal(expertiseGridRef, { y: 22, stagger: 0.08, duration: 0.78 });
 
-  useTextReveal(approachHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(approachHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(approachIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
   useStaggerReveal(approachListRef, { y: 22, stagger: 0.09, duration: 0.8 });
 
-  useGSAPReveal(ctaRef, { y: 24, duration: 0.85, start: 'top 88%' });
+  useTextReveal(ctaHeadingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(ctaCopyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(ctaActionsRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
   return (
     <div className="bg-[#0D0D0D] text-white">
@@ -395,12 +406,15 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 lg:items-end pb-10 lg:pb-14 border-b border-[#0D0D0D]/12">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
+            <div ref={expertiseHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
                 WHAT WE BRING TO EVERY PROJECT
               </span>
 
-              <h2 ref={expertiseHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     Different disciplines.
@@ -443,24 +457,24 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
                     onNavigate(href);
                   }}
                   aria-label={`${item.title} — ${item.description}`}
-                  className="group relative bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 flex flex-col justify-between focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0D0D0D]"
+                  className="group relative bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 flex flex-col justify-between transition-[border-color,box-shadow] duration-300 hover:border-[#0D0D0D]/35 hover:shadow-[0_18px_40px_-24px_rgba(13,13,13,0.18)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0D0D0D]"
                 >
                   <div className="flex items-center justify-between gap-6 pb-6 border-b border-[#0D0D0D]/10">
                     <Icon
                       aria-hidden="true"
-                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0"
+                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
                     />
 
                     <span
                       aria-hidden="true"
-                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] select-none"
+                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] transition-colors duration-300 group-hover:text-[#0D0D0D]/[0.18] select-none"
                     >
                       {item.number}
                     </span>
                   </div>
 
                   <div className="pt-7 flex-1 flex flex-col">
-                    <h3 className="font-heading text-[36px] sm:text-[42px] lg:text-[46px] leading-[0.95] tracking-[0.018em] uppercase text-[#0D0D0D]">
+                    <h3 className="font-heading text-[36px] sm:text-[42px] lg:text-[46px] leading-[0.95] tracking-[0.018em] uppercase text-[#0D0D0D] transition-transform duration-300 ease-out group-hover:translate-x-1">
                       {item.title}
                     </h3>
 
@@ -471,7 +485,7 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
                     <div className="mt-auto pt-7 flex items-center justify-between gap-4">
                       <span
                         aria-hidden="true"
-                        className="block w-12 h-[2px] bg-[#F8C311]"
+                        className="block w-12 h-[2px] bg-[#F8C311] transition-all duration-300 ease-out group-hover:w-20"
                       />
                       <span className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-[#0D0D0D]/75 group-hover:text-[#0D0D0D] transition-colors">
                         <span>Explore</span>
@@ -495,12 +509,15 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end mb-16 lg:mb-24">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#A8A8A8] block mb-5">
+            <div ref={approachHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
                 THE THINKING BEHIND THE WORK
               </span>
 
-              <h2 ref={approachHeadingRef} className="heading-section text-white">
+              <h2 className="heading-section text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     Not just good-looking.
@@ -531,16 +548,16 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
               <div
                 key={number}
                 data-stagger-item
-                className="relative border-b border-white/[0.1] py-8 sm:py-10 lg:py-12 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-center"
+                className="group relative border-b border-white/[0.1] py-8 sm:py-10 lg:py-12 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-center transition-colors duration-300 hover:border-[#F8C311]/45"
               >
                 <div className="md:col-span-2 flex items-center">
-                  <span className="font-heading text-[38px] sm:text-[46px] leading-none tracking-[0.02em] text-white/30 tabular-nums">
+                  <span className="font-heading text-[38px] sm:text-[46px] leading-none tracking-[0.02em] text-white/30 tabular-nums transition-colors duration-300 group-hover:text-[#F8C311]">
                     {number}
                   </span>
                 </div>
 
                 <div className="md:col-span-5">
-                  <h3 className="font-heading text-[32px] sm:text-[38px] leading-[1.02] tracking-[0.02em] text-white">
+                  <h3 className="font-heading text-[32px] sm:text-[38px] leading-[1.02] tracking-[0.02em] text-white transition-transform duration-300 ease-out group-hover:translate-x-1">
                     {title}
                   </h3>
                 </div>
@@ -563,22 +580,38 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={ctaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7">
-              <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                YOUR BUSINESS
-                <br />
-                COULD BE NEXT.
+              <h2
+                ref={ctaHeadingRef}
+                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              >
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    YOUR BUSINESS
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    COULD BE NEXT.
+                  </span>
+                </span>
               </h2>
 
-              <p className="text-[16px] sm:text-[17px] leading-[1.58] text-[#0D0D0D]/85 max-w-[470px] mt-5">
+              <p
+                ref={ctaCopyRef}
+                className="text-[16px] sm:text-[17px] leading-[1.58] text-[#0D0D0D]/85 max-w-[470px] mt-5"
+              >
                 Need a sharp logo, a fast website or steady leads? Let&apos;s build a practical plan
                 for your business.
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+            <div
+              ref={ctaActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"

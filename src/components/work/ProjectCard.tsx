@@ -3,7 +3,6 @@ import { ArrowUpRight } from 'lucide-react';
 import { AppRoute } from '../../data/services';
 import {
   PortfolioProject,
-  getProjectClient,
   getProjectHref,
 } from '../../data/projects';
 import { ProjectCoverVisual } from './ProjectCoverVisual';
@@ -39,8 +38,6 @@ export function ProjectCard({
   useParallax(parallaxRef, { yPercent: -5 });
 
   const href = getProjectHref(project.slug);
-  const linkedClient = getProjectClient(project);
-  const clientLabel = linkedClient?.name || project.clientName;
   const aspectClass = ASPECT_BY_VARIANT[variant];
   const isWide = variant === 'featured-large' || variant === 'cinematic-wide';
   const coverSize =

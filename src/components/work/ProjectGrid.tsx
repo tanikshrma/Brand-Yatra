@@ -123,47 +123,47 @@ export function ProjectGrid({
       if (reduced) return;
 
       const ctx = gsap.context(() => {
-        const cards = grid.querySelectorAll('[data-work-card]');
-        const masks = grid.querySelectorAll('[data-work-image-mask]');
+        const cards = Array.from(grid.querySelectorAll<HTMLElement>('[data-work-card]'));
+        const masks = Array.from(grid.querySelectorAll<HTMLElement>('[data-work-image-mask]'));
 
-        if (cards.length) {
+        cards.forEach((card, index) => {
           gsap.fromTo(
-            cards,
+            card,
             { y: 24, opacity: 0 },
             {
               y: 0,
               opacity: 1,
               duration: 0.72,
-              stagger: 0.08,
+              delay: (index % 2) * 0.06,
               ease: 'power3.out',
-              clearProps: 'transform,opacity',
+              clearProps: 'transform',
               scrollTrigger: {
-                trigger: grid,
-                start: 'top 96%',
-                once: true,
+                trigger: card,
+                start: 'top 92%',
+                toggleActions: 'play none none reverse',
               },
             }
           );
-        }
+        });
 
-        if (masks.length) {
+        masks.forEach((mask, index) => {
           gsap.fromTo(
-            masks,
+            mask,
             { clipPath: 'inset(6% 0% 6% 0%)' },
             {
               clipPath: 'inset(0% 0% 0% 0%)',
-              duration: 0.84,
-              stagger: 0.08,
+              duration: 0.86,
+              delay: (index % 2) * 0.06,
               ease: 'power3.out',
               clearProps: 'clipPath',
               scrollTrigger: {
-                trigger: grid,
-                start: 'top 96%',
-                once: true,
+                trigger: mask,
+                start: 'top 92%',
+                toggleActions: 'play none none reverse',
               },
             }
           );
-        }
+        });
 
         ScrollTrigger.refresh();
       }, grid);

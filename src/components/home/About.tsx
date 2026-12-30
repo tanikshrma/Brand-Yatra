@@ -1,9 +1,9 @@
 import { useRef } from 'react';
-import { BRAND_IMAGES } from '../../data/images';
+import { useCms } from '../../context/CmsContext';
 import { BrandButton } from '../ui/BrandButton';
 import { ResilientImage } from '../ui/ResilientImage';
 import {
-  useGSAPReveal,
+  useImageReveal,
   useParallax,
   useStaggerReveal,
   useTextReveal,
@@ -13,30 +13,17 @@ interface AboutProps {
   onNavigateAbout: () => void;
 }
 
-const SMALL_BUSINESS_PILLARS = [
-  {
-    title: 'Made for Startups & Founders',
-    text: 'Tailored for startups, shops, clinics, cafes and service founders.',
-  },
-  {
-    title: 'Practical, Honest Pricing',
-    text: 'Focused deliverables without bloated agency retainers.',
-  },
-  {
-    title: 'Built for Real Inquiries',
-    text: 'Design and marketing that drive calls, visits and sales.',
-  },
-];
-
 export function About({ onNavigateAbout }: AboutProps) {
+  const { siteConfig } = useCms();
+  const aboutCfg = siteConfig.homepage.about;
   const imageWrapRef = useRef<HTMLDivElement | null>(null);
   const imageParallaxRef = useRef<HTMLDivElement | null>(null);
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const copyRef = useRef<HTMLDivElement | null>(null);
 
-  useGSAPReveal(imageWrapRef, { clipReveal: true, start: 'top 90%' });
+  useImageReveal(imageWrapRef, { start: 'top 90%' });
   useParallax(imageParallaxRef, { yPercent: -5 });
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.82, start: 'top 90%' });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.82, start: 'top 90%' });
   useStaggerReveal(copyRef, { y: 18, stagger: 0.08, duration: 0.72, start: 'top 92%' });
 
   return (
@@ -58,8 +45,8 @@ export function About({ onNavigateAbout }: AboutProps) {
                 className="absolute -inset-y-7 inset-x-0 will-change-transform"
               >
                 <ResilientImage
-                  src={BRAND_IMAGES.home.aboutStudio}
-                  alt="Brand Yatra modern creative agency studio with black-framed glass partitions and travertine meeting table"
+                  src={aboutCfg.image}
+                  alt={aboutCfg.imageAlt}
                   className="w-full h-full object-cover"
                 />
               </div>
@@ -68,53 +55,59 @@ export function About({ onNavigateAbout }: AboutProps) {
 
           {/* Right Editorial Narrative + Three Key Pillars */}
           <div className="lg:col-span-6 order-1 lg:order-2 flex flex-col justify-center">
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-              WHO WE ARE
-            </span>
+            <div ref={headerRef}>
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {aboutCfg.eyebrow}
+              </span>
 
-            <h2 ref={headingRef} className="heading-section text-[#0D0D0D]">
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block">
-                  Growing brands deserve
+              <h2 className="heading-section text-[#0D0D0D]">
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {aboutCfg.headingLine1}
+                  </span>
                 </span>
-              </span>
-              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                <span data-reveal-line className="block text-[#0D0D0D]/75">
-                  big-brand presence.
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block text-[#0D0D0D]/75">
+                    {aboutCfg.headingLine2}
+                  </span>
                 </span>
-              </span>
-            </h2>
+              </h2>
+            </div>
 
             <div ref={copyRef} className="mt-6 max-w-[540px]">
               <p
                 data-stagger-item
                 className="text-[16.5px] sm:text-[17.5px] leading-[1.64] text-[#0D0D0D]/78"
               >
-                We help startups and local businesses look sharp online, build
-                customer trust and turn attention into steady inquiries.
+                {aboutCfg.description}
               </p>
 
               {/* Three Pillars Directly After Narrative Copy */}
               <div className="mt-8 pt-7 border-t border-[#0D0D0D]/12 space-y-6">
-                {SMALL_BUSINESS_PILLARS.map(({ title, text }) => (
+                {aboutCfg.pillars.map(({ title, text }) => (
                   <div
                     key={title}
                     data-stagger-item
-                    className="border-l-2 border-[#F8C311] pl-5"
+                    className="group border-l-2 border-[#F8C311] pl-5 transition-colors duration-300 hover:border-[#0D0D0D]"
                   >
-                    <h3 className="font-heading text-[22px] sm:text-[24px] tracking-[0.025em] leading-[1.08] uppercase text-[#0D0D0D]">
-                      {title}
-                    </h3>
-                    <p className="text-[15px] leading-[1.58] text-[#0D0D0D]/70 mt-1.5">
-                      {text}
-                    </p>
+                    <div className="transition-transform duration-300 ease-out group-hover:translate-x-1">
+                      <h3 className="font-heading text-[22px] sm:text-[24px] tracking-[0.025em] leading-[1.08] uppercase text-[#0D0D0D]">
+                        {title}
+                      </h3>
+                      <p className="text-[15px] leading-[1.58] text-[#0D0D0D]/70 mt-1.5">
+                        {text}
+                      </p>
+                    </div>
                   </div>
                 ))}
               </div>
 
               <div data-stagger-item className="pt-8">
                 <BrandButton variant="gold" size="md" onClick={onNavigateAbout}>
-                  Discover Our Story
+                  {aboutCfg.ctaLabel}
                 </BrandButton>
               </div>
             </div>

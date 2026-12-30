@@ -15,12 +15,14 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { AppRoute, ServiceSlug, getServiceHref } from '../data/services';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useGlobalInteractions } from '../components/ui/GlobalInteractions';
 import { ResilientImage } from '../components/ui/ResilientImage';
 import { useSmoothScroll } from '../components/animations/SmoothScrollProvider';
 import {
   useGSAPReveal,
+  useImageReveal,
   useParallax,
   useStaggerReveal,
   useTextReveal,
@@ -34,46 +36,11 @@ interface AboutPageProps {
   onStartProject: (preselectedService?: string) => void;
 }
 
-const STORY_HIGHLIGHTS = [
-  {
-    title: 'Built for startups & local brands',
-    detail: 'Startups, shops, cafes, clinics and growing service founders.',
-    Icon: Store,
-  },
-  {
-    title: 'Clear, honest budgets',
-    detail: 'Practical packages without enterprise retainers or hidden fees.',
-    Icon: BadgeIndianRupee,
-  },
-  {
-    title: 'Focused on real results',
-    detail: 'More calls, inquiries and customers — not just pretty slides.',
-    Icon: TrendingUp,
-  },
-];
-
-const BELIEF_VALUES = [
-  {
-    number: '01',
-    title: 'Think Strategically',
-    description: 'Start with your business goals, local market and real customer needs.',
-  },
-  {
-    number: '02',
-    title: 'Create With Purpose',
-    description: 'Clean design and clear messaging that makes people trust you fast.',
-  },
-  {
-    number: '03',
-    title: 'Build For People',
-    description: 'Simple, mobile-friendly websites and ads built for everyday customers.',
-  },
-  {
-    number: '04',
-    title: 'Grow Together',
-    description: 'Direct communication, honest updates and long-term business support.',
-  },
-];
+const STORY_ICON_MAP = {
+  store: Store,
+  budget: BadgeIndianRupee,
+  trending: TrendingUp,
+} as const;
 
 const ABOUT_EXPERTISE: {
   number: string;
@@ -139,12 +106,12 @@ const APPROACH_STAGES = [
   },
 ];
 
-const PEOPLE_WORKSPACE_IMAGE = '/images/about/team-creative-collaboration.jpg';
-
 export function AboutPage({
   onNavigate,
   onStartProject,
 }: AboutPageProps) {
+  const { siteConfig } = useCms();
+  const about = siteConfig.about;
   const { scrollTo } = useSmoothScroll();
   const { isHeroReady } = useGlobalInteractions();
   const aboutHeroTlRef = useRef<gsap.core.Timeline | null>(null);
@@ -160,26 +127,26 @@ export function AboutPage({
   /* Section 02: Our Story Refs */
   const storyImageWrapRef = useRef<HTMLDivElement | null>(null);
   const storyImageParallaxRef = useRef<HTMLDivElement | null>(null);
-  const storyHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const storyHeaderRef = useRef<HTMLDivElement | null>(null);
   const storyCopyRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 03: What We Believe Refs */
-  const beliefHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const beliefHeaderRef = useRef<HTMLDivElement | null>(null);
   const beliefIntroRef = useRef<HTMLParagraphElement | null>(null);
   const beliefListRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 04: What We Do Refs */
-  const expertiseHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const expertiseHeaderRef = useRef<HTMLDivElement | null>(null);
   const expertiseIntroRef = useRef<HTMLParagraphElement | null>(null);
   const expertiseGridRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 05: How We Think Refs */
-  const approachHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const approachHeaderRef = useRef<HTMLDivElement | null>(null);
   const approachIntroRef = useRef<HTMLParagraphElement | null>(null);
   const approachGridRef = useRef<HTMLDivElement | null>(null);
 
   /* Section 06: Our People Refs */
-  const peopleHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const peopleHeaderRef = useRef<HTMLDivElement | null>(null);
   const peopleIntroRef = useRef<HTMLParagraphElement | null>(null);
   const peopleImageRef = useRef<HTMLDivElement | null>(null);
 
@@ -188,7 +155,9 @@ export function AboutPage({
   const commitmentCopyRef = useRef<HTMLParagraphElement | null>(null);
 
   /* Section 08: Final CTA Refs */
-  const finalCtaRef = useRef<HTMLDivElement | null>(null);
+  const finalCtaHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const finalCtaCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const finalCtaActionsRef = useRef<HTMLDivElement | null>(null);
 
   /* Hero Entrance & Image Clip Reveal + Parallax */
   useIsomorphicLayoutEffect(() => {
@@ -270,35 +239,37 @@ export function AboutPage({
   useParallax(heroImageParallaxRef, { yPercent: -6 });
 
   /* Section 02 Animations */
-  useGSAPReveal(storyImageWrapRef, { clipReveal: true, start: 'top 84%' });
+  useImageReveal(storyImageWrapRef, { start: 'top 86%' });
   useParallax(storyImageParallaxRef, { yPercent: -5 });
-  useTextReveal(storyHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(storyHeaderRef, { stagger: 0.08, duration: 0.82 });
   useStaggerReveal(storyCopyRef, { y: 18, stagger: 0.09, duration: 0.78 });
 
   /* Section 03 Animations */
-  useTextReveal(beliefHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(beliefHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(beliefIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
   useStaggerReveal(beliefListRef, { y: 22, stagger: 0.09, duration: 0.8 });
 
   /* Section 04 Animations */
-  useTextReveal(expertiseHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(expertiseHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(expertiseIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
   useStaggerReveal(expertiseGridRef, { y: 24, stagger: 0.09, duration: 0.8 });
 
   /* Section 05 Approach Card Animations */
-  useTextReveal(approachHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(approachHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(approachIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
   useStaggerReveal(approachGridRef, { y: 22, stagger: 0.08, duration: 0.78 });
 
   /* Section 06, 07 & 08 Animations */
-  useTextReveal(peopleHeadingRef, { stagger: 0.08, duration: 0.82 });
+  useTextReveal(peopleHeaderRef, { stagger: 0.08, duration: 0.82 });
   useGSAPReveal(peopleIntroRef, { y: 18, duration: 0.75, delay: 0.08 });
-  useGSAPReveal(peopleImageRef, { clipReveal: true, start: 'top 84%' });
+  useImageReveal(peopleImageRef, { start: 'top 86%' });
 
   useTextReveal(commitmentHeadingRef, { stagger: 0.09, duration: 0.88 });
   useGSAPReveal(commitmentCopyRef, { y: 18, duration: 0.8, delay: 0.12 });
 
-  useGSAPReveal(finalCtaRef, { y: 24, duration: 0.85, start: 'top 88%' });
+  useTextReveal(finalCtaHeadingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(finalCtaCopyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(finalCtaActionsRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
   return (
     <div className="bg-[#0D0D0D] text-white">
@@ -315,7 +286,7 @@ export function AboutPage({
             ref={heroEyebrowRef}
             className="eyebrow-label text-[#A8A8A8] block mb-5"
           >
-            ABOUT BRAND YATRA
+            {about.heroEyebrow}
           </span>
 
           {/* Oversized Left-Aligned Headline */}
@@ -325,17 +296,17 @@ export function AboutPage({
           >
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-about-hero-line className="block">
-                WE DON&apos;T JUST
+                {about.heroLines[0]}
               </span>
             </span>
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-about-hero-line className="block">
-                BUILD BRANDS.
+                {about.heroLines[1]}
               </span>
             </span>
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-about-hero-line className="block">
-                WE BUILD <span className="text-[#F8C311]">WHAT&apos;S NEXT.</span>
+                {about.heroLines[2]} <span className="text-[#F8C311]">{about.heroHighlightPhrase}</span>
               </span>
             </span>
           </h1>
@@ -358,8 +329,7 @@ export function AboutPage({
 
             <div className="lg:col-span-7 lg:pl-12">
               <p className="text-[16px] sm:text-[17.5px] leading-[1.6] text-[#A8A8A8] max-w-[520px] lg:ml-auto">
-                Practical branding, websites and digital marketing built for startups and growing
-                brands ready to stand out.
+                {about.heroDescription}
               </p>
             </div>
           </div>
@@ -374,8 +344,8 @@ export function AboutPage({
               className="absolute -inset-y-8 inset-x-0 will-change-transform"
             >
               <ResilientImage
-                src="/images/home/about-glass-studio.jpg"
-                alt="Brand Yatra contemporary creative studio interior with black-framed glass partitions and travertine meeting table"
+                src={about.heroImage}
+                alt={about.heroImageAlt}
                 loading="eager"
                 decoding="async"
                 className="w-full h-full object-cover object-center"
@@ -406,8 +376,8 @@ export function AboutPage({
                   className="absolute -inset-y-7 inset-x-0 will-change-transform"
                 >
                   <ResilientImage
-                    src="/images/services/graphic-design-editorial.jpg"
-                    alt="Creative director studio desk with layout proportion sketchbook, scale ruler and tactile brand color swatches"
+                    src={about.storyImage}
+                    alt={about.storyImageAlt}
                     className="w-full h-full object-cover"
                   />
                 </div>
@@ -416,53 +386,60 @@ export function AboutPage({
 
             {/* Editorial Narrative Column */}
             <div className="lg:col-span-6">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-                OUR STORY
-              </span>
+              <div ref={storyHeaderRef}>
+                <span
+                  data-reveal-eyebrow
+                  className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+                >
+                  {about.storyEyebrow}
+                </span>
 
-              <h2 ref={storyHeadingRef} className="heading-section text-[#0D0D0D]">
-                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                  <span data-reveal-line className="block">
-                    Every great journey
+                <h2 className="heading-section text-[#0D0D0D]">
+                  <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                    <span data-reveal-line className="block">
+                      {about.storyHeadingLines[0]}
+                    </span>
                   </span>
-                </span>
-                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
-                  <span data-reveal-line className="block text-[#0D0D0D]/80">
-                    begins with an idea.
+                  <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                    <span data-reveal-line className="block text-[#0D0D0D]/80">
+                      {about.storyHeadingLines[1]}
+                    </span>
                   </span>
-                </span>
-              </h2>
+                </h2>
+              </div>
 
               <div
                 ref={storyCopyRef}
                 className="mt-7 space-y-6 text-[16px] leading-[1.6] text-[#0D0D0D]/75 max-w-[540px]"
               >
                 <p data-stagger-item className="text-[#0D0D0D] font-medium">
-                  Startups and growing brands deserve the same sharp design and smart marketing as
-                  big names — without agency jargon or inflated budgets.
+                  {about.storyLead}
                 </p>
 
                 <div className="space-y-4 pt-1">
-                  {STORY_HIGHLIGHTS.map(({ title, detail, Icon }) => (
-                    <div
-                      key={title}
-                      data-stagger-item
-                      className="flex items-start gap-4 border-t border-[#0D0D0D]/12 pt-4"
-                    >
-                      <Icon
-                        aria-hidden="true"
-                        className="w-5 h-5 sm:w-6 sm:h-6 text-[#F8C311] stroke-[1.9] shrink-0 mt-0.5"
-                      />
-                      <div>
-                        <h3 className="font-heading text-[22px] tracking-[0.03em] leading-[1.08] uppercase text-[#0D0D0D]">
-                          {title}
-                        </h3>
-                        <p className="text-[14.5px] leading-[1.5] text-[#0D0D0D]/68 mt-1">
-                          {detail}
-                        </p>
+                  {about.storyHighlights.map((item) => {
+                    const Icon = STORY_ICON_MAP[item.icon] ?? Store;
+                    return (
+                      <div
+                        key={item.title}
+                        data-stagger-item
+                        className="flex items-start gap-4 border-t border-[#0D0D0D]/12 pt-4"
+                      >
+                        <Icon
+                          aria-hidden="true"
+                          className="w-5 h-5 sm:w-6 sm:h-6 text-[#F8C311] stroke-[1.9] shrink-0 mt-0.5"
+                        />
+                        <div>
+                          <h3 className="font-heading text-[22px] tracking-[0.03em] leading-[1.08] uppercase text-[#0D0D0D]">
+                            {item.title}
+                          </h3>
+                          <p className="text-[14.5px] leading-[1.5] text-[#0D0D0D]/68 mt-1">
+                            {item.detail}
+                          </p>
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div data-stagger-item className="pt-2">
@@ -489,20 +466,23 @@ export function AboutPage({
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end mb-16 lg:mb-24">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-                OUR PHILOSOPHY
+            <div ref={beliefHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
+                {about.philosophyEyebrow}
               </span>
 
-              <h2 ref={beliefHeadingRef} className="heading-section text-white">
+              <h2 className="heading-section text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    Good design gets attention.
+                    {about.philosophyHeadingLine1}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    Great thinking <span className="text-[#F8C311]">creates impact.</span>
+                    {about.philosophyHeadingLine2Prefix} <span className="text-[#F8C311]">{about.philosophyHeadingLine2Highlight}</span>
                   </span>
                 </span>
               </h2>
@@ -513,28 +493,27 @@ export function AboutPage({
                 ref={beliefIntroRef}
                 className="text-[16px] leading-[1.6] text-[#A8A8A8] max-w-[420px] lg:ml-auto"
               >
-                Every rupee and every design choice should help your business attract better
-                customers.
+                {about.philosophyIntro}
               </p>
             </div>
           </div>
 
           {/* Four Editorial Value Rows */}
           <div ref={beliefListRef} className="border-t border-white/[0.1]">
-            {BELIEF_VALUES.map(({ number, title, description }) => (
+            {about.beliefValues.map(({ number, title, description }) => (
               <div
                 key={number}
                 data-stagger-item
-                className="relative border-b border-white/[0.1] py-7 sm:py-9 lg:py-11 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-center"
+                className="group relative border-b border-white/[0.1] py-7 sm:py-9 lg:py-11 grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-8 items-center transition-colors duration-300 hover:border-[#F8C311]/45"
               >
                 <div className="md:col-span-2 flex items-center">
-                  <span className="font-heading text-[36px] sm:text-[44px] leading-none tracking-[0.02em] text-white/30 tabular-nums">
+                  <span className="font-heading text-[36px] sm:text-[44px] leading-none tracking-[0.02em] text-white/30 tabular-nums transition-colors duration-300 group-hover:text-[#F8C311]">
                     {number}
                   </span>
                 </div>
 
                 <div className="md:col-span-5">
-                  <h3 className="font-heading text-[30px] sm:text-[36px] leading-[1.02] tracking-[0.02em] text-white">
+                  <h3 className="font-heading text-[30px] sm:text-[36px] leading-[1.02] tracking-[0.02em] text-white transition-transform duration-300 ease-out group-hover:translate-x-1">
                     {title}
                   </h3>
                 </div>
@@ -559,20 +538,23 @@ export function AboutPage({
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end pb-10 lg:pb-14 border-b border-[#0D0D0D]/12">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-                OUR EXPERTISE
+            <div ref={expertiseHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {about.expertiseEyebrow}
               </span>
 
-              <h2 ref={expertiseHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    One creative partner.
+                    {about.expertiseHeadingLines[0]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block text-[#0D0D0D]/75">
-                    Every digital possibility.
+                    {about.expertiseHeadingLines[1]}
                   </span>
                 </span>
               </h2>
@@ -583,7 +565,7 @@ export function AboutPage({
                 ref={expertiseIntroRef}
                 className="text-[16px] leading-[1.6] text-[#0D0D0D]/70 max-w-[420px] lg:ml-auto"
               >
-                Everything your business needs online — handled smoothly under one roof.
+                {about.expertiseIntro}
               </p>
             </div>
           </div>
@@ -606,25 +588,25 @@ export function AboutPage({
                     onNavigate(href);
                   }}
                   aria-label={`Explore ${item.title}`}
-                  className="group relative flex flex-col justify-between bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0D0D0D]"
+                  className="group relative flex flex-col justify-between bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 cursor-pointer transition-[border-color,box-shadow] duration-300 hover:border-[#0D0D0D]/35 hover:shadow-[0_18px_40px_-24px_rgba(13,13,13,0.18)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#0D0D0D]"
                 >
                   <div>
                     <div className="flex items-center justify-between gap-4 pb-6 border-b border-[#0D0D0D]/10">
                       <Icon
                         aria-hidden="true"
-                        className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0"
+                        className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
                       />
 
                       <span
                         aria-hidden="true"
-                        className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.015em] text-[#0D0D0D]/[0.09] tabular-nums select-none"
+                        className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.015em] text-[#0D0D0D]/[0.09] tabular-nums transition-colors duration-300 group-hover:text-[#0D0D0D]/[0.18] select-none"
                       >
                         {item.number}
                       </span>
                     </div>
 
                     <div className="pt-7">
-                      <h3 className="font-heading text-[32px] sm:text-[38px] lg:text-[42px] leading-[0.96] tracking-[0.018em] uppercase text-[#0D0D0D]">
+                      <h3 className="font-heading text-[32px] sm:text-[38px] lg:text-[42px] leading-[0.96] tracking-[0.018em] uppercase text-[#0D0D0D] transition-transform duration-300 ease-out group-hover:translate-x-1">
                         {item.title}
                       </h3>
 
@@ -635,7 +617,7 @@ export function AboutPage({
                   </div>
 
                   <div className="mt-8 pt-4 flex items-center justify-between gap-4">
-                    <div className="w-12 h-[2px] bg-[#F8C311]" aria-hidden="true" />
+                    <div className="w-12 h-[2px] bg-[#F8C311] transition-all duration-300 ease-out group-hover:w-20" aria-hidden="true" />
                     <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold uppercase tracking-[0.12em] text-[#0D0D0D]/75 group-hover:text-[#0D0D0D] transition-colors">
                       <span>Explore</span>
                       <ArrowUpRight className="w-4 h-4 text-[#0D0D0D]/60 group-hover:text-[#0D0D0D] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
@@ -657,20 +639,23 @@ export function AboutPage({
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end pb-10 lg:pb-14 border-b border-white/[0.1]">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-                OUR APPROACH
+            <div ref={approachHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#A8A8A8] block mb-5"
+              >
+                {about.approachEyebrow}
               </span>
 
-              <h2 ref={approachHeadingRef} className="heading-section text-white">
+              <h2 className="heading-section text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    From the first conversation
+                    {about.approachHeadingLines[0]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block text-[#F8C311]">
-                    to the final detail.
+                    {about.approachHeadingLines[1]}
                   </span>
                 </span>
               </h2>
@@ -681,7 +666,7 @@ export function AboutPage({
                 ref={approachIntroRef}
                 className="text-[16px] leading-[1.6] text-[#A8A8A8] max-w-[420px] lg:ml-auto"
               >
-                A simple, step-by-step workflow built for busy founders who want clarity.
+                {about.approachIntro}
               </p>
             </div>
           </div>
@@ -694,25 +679,25 @@ export function AboutPage({
               <article
                 key={number}
                 data-stagger-item
-                className="relative flex flex-col justify-between bg-[#0D0D0D] border border-white/[0.1] p-8 sm:p-10 lg:p-11"
+                className="group relative flex flex-col justify-between bg-[#0D0D0D] border border-white/[0.1] p-8 sm:p-10 lg:p-11 transition-[border-color] duration-300 hover:border-[#F8C311]/45"
               >
                 <div>
                   <div className="flex items-center justify-between gap-4 pb-6 border-b border-white/[0.08]">
                     <Icon
                       aria-hidden="true"
-                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.6] shrink-0"
+                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.6] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
                     />
 
                     <span
                       aria-hidden="true"
-                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.015em] text-white/[0.09] tabular-nums select-none"
+                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.015em] text-white/[0.09] tabular-nums transition-colors duration-300 group-hover:text-white/[0.18] select-none"
                     >
                       {number}
                     </span>
                   </div>
 
                   <div className="pt-7">
-                    <h3 className="font-heading text-[32px] sm:text-[38px] lg:text-[42px] leading-[0.96] tracking-[0.018em] uppercase text-white">
+                    <h3 className="font-heading text-[32px] sm:text-[38px] lg:text-[42px] leading-[0.96] tracking-[0.018em] uppercase text-white transition-transform duration-300 ease-out group-hover:translate-x-1">
                       {title}
                     </h3>
 
@@ -723,7 +708,7 @@ export function AboutPage({
                 </div>
 
                 <div className="mt-8 pt-2">
-                  <div className="w-12 h-[2px] bg-[#F8C311]" aria-hidden="true" />
+                  <div className="w-12 h-[2px] bg-[#F8C311] transition-all duration-300 ease-out group-hover:w-20" aria-hidden="true" />
                 </div>
               </article>
             ))}
@@ -740,20 +725,23 @@ export function AboutPage({
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-end mb-14 lg:mb-20">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-                OUR PEOPLE
+            <div ref={peopleHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {about.peopleEyebrow}
               </span>
 
-              <h2 ref={peopleHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    Different minds.
+                    {about.peopleHeadingLines[0]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block text-[#0D0D0D]/75">
-                    One shared ambition.
+                    {about.peopleHeadingLines[1]}
                   </span>
                 </span>
               </h2>
@@ -764,26 +752,28 @@ export function AboutPage({
                 ref={peopleIntroRef}
                 className="text-[16px] leading-[1.6] text-[#0D0D0D]/70 max-w-[420px] lg:ml-auto"
               >
-                You work directly with the designers, developers and marketers building your brand
-                — no layers, no delays.
+                {about.peopleIntro}
               </p>
             </div>
           </div>
 
-          {/* Authentic Studio Environment Frame — Clearly Replaceable With Verified Team Photograph */}
-          <figure ref={peopleImageRef} className="w-full">
-            <div className="relative aspect-[16/9] lg:aspect-[16/8.2] w-full overflow-hidden bg-[#E5E3DD]">
+          {/* Authentic Studio Environment Frame */}
+          <figure className="w-full">
+            <div
+              ref={peopleImageRef}
+              className="relative aspect-[16/9] lg:aspect-[16/8.2] w-full overflow-hidden bg-[#E5E3DD]"
+            >
               <ResilientImage
-                src={PEOPLE_WORKSPACE_IMAGE}
-                alt="Inside the Brand Yatra creative studio environment"
+                src={about.peopleImage}
+                alt={about.peopleImageAlt}
                 className="w-full h-full object-cover object-center"
               />
             </div>
 
             <figcaption className="pt-4 border-b border-[#0D0D0D]/12 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[12.5px] text-[#0D0D0D]/60">
-              <span>Brand Yatra Creative Studio — Strategists, Designers, Technologists &amp; Storytellers</span>
+              <span>{about.peopleCaptionLeft}</span>
               <span className="uppercase tracking-[0.1em] text-[11px] font-medium text-[#0D0D0D]/45">
-                Inside Our Studio
+                {about.peopleCaptionRight}
               </span>
             </figcaption>
           </figure>
@@ -805,12 +795,12 @@ export function AboutPage({
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  We believe every brand
+                  {about.commitmentHeadingLine1}
                 </span>
               </span>
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  deserves to be <span className="text-[#F8C311]">remarkable.</span>
+                  {about.commitmentHeadingLine2Prefix} <span className="text-[#F8C311]">{about.commitmentHeadingLine2Highlight}</span>
                 </span>
               </span>
             </h2>
@@ -819,8 +809,7 @@ export function AboutPage({
               ref={commitmentCopyRef}
               className="text-[16.5px] sm:text-[18px] leading-[1.6] text-[#A8A8A8] max-w-[540px] mt-7 lg:mt-9"
             >
-              Starting fresh or scaling your local business online — we help you look credible and
-              win customers.
+              {about.commitmentCopy}
             </p>
           </div>
         </div>
@@ -833,22 +822,37 @@ export function AboutPage({
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={finalCtaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7">
-              <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                READY TO GROW
-                <br />
-                YOUR BUSINESS?
+              <h2
+                ref={finalCtaHeadingRef}
+                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              >
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {about.ctaHeadingLines[0]}
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {about.ctaHeadingLines[1]}
+                  </span>
+                </span>
               </h2>
 
-              <p className="text-[16px] sm:text-[17px] leading-[1.58] text-[#0D0D0D]/85 max-w-[460px] mt-5">
-                Tell us what you need — logo, website or leads — and we&apos;ll share a clear,
-                practical plan.
+              <p
+                ref={finalCtaCopyRef}
+                className="text-[16px] sm:text-[17px] leading-[1.58] text-[#0D0D0D]/85 max-w-[460px] mt-5"
+              >
+                {about.ctaCopy}
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+            <div
+              ref={finalCtaActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"

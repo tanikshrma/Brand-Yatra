@@ -2,10 +2,10 @@ import { useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 import { BrandButton } from '../ui/BrandButton';
-import { SITE_CONFIG } from '../../data/site';
-import { AppRoute, SERVICES_LIST, getServiceHref } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
+import { AppRoute, getServiceHref } from '../../data/services';
 import { useSmoothScroll } from '../animations/SmoothScrollProvider';
-import { useGSAPReveal } from '../animations/gsapHooks';
+import { useLineReveal, useStaggerReveal } from '../animations/gsapHooks';
 
 interface FooterProps {
   currentPath: AppRoute;
@@ -19,9 +19,16 @@ export function Footer({
   onStartProject,
 }: FooterProps) {
   const footerRef = useRef<HTMLDivElement | null>(null);
+  const bottomRuleRef = useRef<HTMLDivElement | null>(null);
   const { scrollTo } = useSmoothScroll();
 
-  useGSAPReveal(footerRef, { y: 18, duration: 0.8, start: 'top 94%' });
+  useStaggerReveal(footerRef, {
+    y: 20,
+    stagger: 0.08,
+    duration: 0.78,
+    start: 'top 96%',
+  });
+  useLineReveal(bottomRuleRef, { start: 'top 98%' });
 
   const handleFooterLink = (href: string) => {
     if (href === '/' && currentPath === '/') {
@@ -31,7 +38,11 @@ export function Footer({
     onNavigate(href);
   };
 
-  const configuredSocials = Object.entries(SITE_CONFIG.socials || {}).filter(
+  const { siteConfig, services } = useCms();
+  const globalCfg = siteConfig.global;
+  const footerLinks = siteConfig.navigation.footerQuickLinks;
+
+  const configuredSocials = Object.entries(globalCfg.socials || {}).filter(
     ([, url]) => typeof url === 'string' && url.trim().length > 0
   );
 
@@ -47,25 +58,25 @@ export function Footer({
       >
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-14 lg:gap-10 pb-16 lg:pb-20">
           {/* Left Editorial Brand Column */}
-          <div className="lg:col-span-4">
+          <div data-stagger-item className="lg:col-span-4">
             <a
               href="/"
               onClick={(e) => {
                 e.preventDefault();
                 handleFooterLink('/');
               }}
-              className="inline-flex items-center focus-visible:outline-2 focus-visible:outline-[#F8C311]"
+              className="inline-flex items-center transition-opacity duration-200 hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[#F8C311]"
               aria-label="Brand Yatra Home"
             >
               <BrandLogo size="md" variant="white" />
             </a>
 
             <p className="font-heading uppercase whitespace-nowrap text-[14.5px] min-[375px]:text-[17px] sm:text-[21px] lg:text-[14.5px] xl:text-[18.5px] 2xl:text-[20px] tracking-[0.018em] leading-none text-white mt-6">
-              {SITE_CONFIG.tagline}
+              {globalCfg.tagline}
             </p>
 
             <p className="text-[15.5px] leading-[1.6] text-[#A8A8A8] mt-4 max-w-[360px]">
-              {SITE_CONFIG.footerDescription}
+              {globalCfg.footerDescription}
             </p>
 
             {configuredSocials.length > 0 && (
@@ -76,10 +87,10 @@ export function Footer({
                     href={url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[13px] uppercase tracking-[0.12em] text-white/75 hover:text-[#F8C311] transition-colors"
+                    className="group inline-flex items-center gap-1 text-[13px] uppercase tracking-[0.12em] text-white/75 hover:text-[#F8C311] transition-colors"
                   >
                     <span>{platform}</span>
-                    <ArrowUpRight className="w-3.5 h-3.5 text-[#F8C311]" />
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#F8C311] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                   </a>
                 ))}
               </div>
@@ -89,10 +100,10 @@ export function Footer({
           {/* Right Navigation, All 12 Dynamic Service Routes & Connect */}
           <div className="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-10 lg:gap-6">
             {/* Navigation Column */}
-            <div className="lg:col-span-3">
+            <div data-stagger-item className="lg:col-span-3">
               <h3 className="eyebrow-label text-white/50 mb-5">Navigation</h3>
               <ul className="space-y-3">
-                {SITE_CONFIG.footerQuickLinks.map((link) => {
+                {footerLinks.map((link) => {
                   const isCurrent =
                     (link.href === '/' && currentPath === '/') ||
                     (link.href === '/about' && currentPath === '/about') ||
@@ -113,7 +124,7 @@ export function Footer({
                           e.preventDefault();
                           handleFooterLink(link.href);
                         }}
-                        className={`inline-block py-0.5 text-[15px] transition-colors ${
+                        className={`inline-block py-0.5 text-[15px] transition-all duration-200 hover:translate-x-1 ${
                           isCurrent
                             ? 'text-[#F8C311] font-medium'
                             : 'text-[#A8A8A8] hover:text-white'
@@ -128,10 +139,10 @@ export function Footer({
             </div>
 
             {/* Services Column (Single Column on Mobile, Clean Two-Subcolumn Grid on Tablet/Desktop) */}
-            <div className="lg:col-span-5">
+            <div data-stagger-item className="lg:col-span-5">
               <h3 className="eyebrow-label text-white/50 mb-5">Services</h3>
               <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5">
-                {SERVICES_LIST.map((service) => {
+                {services.map((service) => {
                   const href = getServiceHref(service.slug);
                   const isCurrent = currentPath === href;
                   return (
@@ -144,7 +155,7 @@ export function Footer({
                           e.preventDefault();
                           onNavigate(href);
                         }}
-                        className={`inline-block py-0.5 text-[14.5px] transition-colors ${
+                        className={`inline-block py-0.5 text-[14.5px] transition-all duration-200 hover:translate-x-1 ${
                           isCurrent
                             ? 'text-[#F8C311] font-medium'
                             : 'text-[#A8A8A8] hover:text-white'
@@ -159,25 +170,25 @@ export function Footer({
             </div>
 
             {/* Connect Column */}
-            <div className="lg:col-span-4">
+            <div data-stagger-item className="lg:col-span-4">
               <h3 className="eyebrow-label text-white/50 mb-5">Connect</h3>
               <div className="space-y-3 text-[15px] text-[#A8A8A8]">
                 <a
-                  href={`mailto:${SITE_CONFIG.contact.email}`}
+                  href={`mailto:${globalCfg.contact.email}`}
                   className="block text-white hover:text-[#F8C311] transition-colors break-words"
                 >
-                  {SITE_CONFIG.contact.email}
+                  {globalCfg.contact.email}
                 </a>
-                {SITE_CONFIG.contact.phone && (
+                {globalCfg.contact.phone && (
                   <a
-                    href={`tel:${SITE_CONFIG.contact.phone.replace(/\s+/g, '')}`}
+                    href={`tel:${globalCfg.contact.phone.replace(/\s+/g, '')}`}
                     className="block tabular-nums hover:text-white transition-colors"
                   >
-                    {SITE_CONFIG.contact.phone}
+                    {globalCfg.contact.phone}
                   </a>
                 )}
-                {SITE_CONFIG.contact.location && (
-                  <p>{SITE_CONFIG.contact.location}</p>
+                {globalCfg.contact.location && (
+                  <p>{globalCfg.contact.location}</p>
                 )}
               </div>
 
@@ -187,7 +198,7 @@ export function Footer({
                   size="sm"
                   onClick={() => onStartProject()}
                 >
-                  {SITE_CONFIG.headerCta}
+                  {globalCfg.headerCta}
                 </BrandButton>
               </div>
             </div>
@@ -195,8 +206,16 @@ export function Footer({
         </div>
 
         {/* Bottom Legal Bar with Crawlable Legal Routes */}
-        <div className="pt-8 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#A8A8A8]">
-          <p>© {new Date().getFullYear()} Brand Yatra. All Rights Reserved.</p>
+        <div
+          ref={bottomRuleRef}
+          aria-hidden="true"
+          className="h-[1px] w-full bg-white/[0.08] origin-left"
+        />
+        <div
+          data-stagger-item
+          className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#A8A8A8]"
+        >
+          <p>© {new Date().getFullYear()} {globalCfg.copyrightName || globalCfg.brandName}. All Rights Reserved.</p>
           <div className="flex flex-wrap items-center gap-6">
             <a
               href="/privacy-policy"

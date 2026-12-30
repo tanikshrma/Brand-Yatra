@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { AppRoute, ServicePageData, getServiceHref } from '../data/services';
-import { SITE_CONFIG } from '../data/site';
+import { useCms } from '../context/CmsContext';
 import { ServiceHero } from '../components/services/ServiceHero';
 import { ServiceOverview } from '../components/services/ServiceOverview';
 import { ServiceCapabilities } from '../components/services/ServiceCapabilities';
@@ -20,6 +20,8 @@ export function DynamicServicePage({
   onNavigate,
   onStartProject,
 }: DynamicServicePageProps) {
+  const { siteConfig } = useCms();
+
   const structuredDataJson = useMemo(() => {
     const origin = typeof window !== 'undefined' ? window.location.origin : '';
     const canonicalUrl = `${origin}${getServiceHref(service.slug)}`;
@@ -27,14 +29,14 @@ export function DynamicServicePage({
     const serviceSchema = {
       '@context': 'https://schema.org',
       '@type': 'Service',
-      name: `${service.title} Services — Brand Yatra`,
+      name: `${service.title} Services — ${siteConfig.global.brandName}`,
       serviceType: service.title,
       description: service.seoDescription,
       url: canonicalUrl,
       provider: {
         '@type': 'Organization',
-        name: SITE_CONFIG.brandName,
-        email: SITE_CONFIG.contact.email,
+        name: siteConfig.global.brandName,
+        email: siteConfig.global.contact.email,
       },
     };
 
@@ -71,7 +73,7 @@ export function DynamicServicePage({
     };
 
     return JSON.stringify([serviceSchema, breadcrumbSchema, faqSchema]);
-  }, [service]);
+  }, [service, siteConfig.global]);
 
   return (
     <div className="bg-[#0D0D0D] text-white">

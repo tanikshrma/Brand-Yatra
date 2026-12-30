@@ -1,35 +1,87 @@
-import { useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight } from 'lucide-react';
-import {
-  getFeaturedProjects,
-  getProjectClient,
-  getProjectHref,
-} from '../../data/projects';
+import { getProjectHref } from '../../data/projects';
 import { AppRoute } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
 import { BrandButton } from '../ui/BrandButton';
 import { ProjectCoverVisual } from '../work/ProjectCoverVisual';
-import { useStaggerReveal, useTextReveal } from '../animations/gsapHooks';
+import {
+  useGSAPReveal,
+  useStaggerReveal,
+  useTextReveal,
+} from '../animations/gsapHooks';
+
+gsap.registerPlugin(ScrollTrigger);
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 interface FeaturedWorkProps {
   onNavigate: (path: AppRoute, hash?: string) => void;
 }
 
 export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
+  const { siteConfig, projects } = useCms();
+  const workCfg = siteConfig.homepage.workSection;
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const ctaRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
   useTextReveal(headerRef, { stagger: 0.08, duration: 0.8 });
-  useStaggerReveal(gridRef, { y: 28, stagger: 0.12, duration: 0.85, start: 'top 84%' });
+  useGSAPReveal(ctaRef, { y: 16, duration: 0.72, delay: 0.08 });
+  useStaggerReveal(gridRef, {
+    y: 28,
+    stagger: 0.09,
+    duration: 0.85,
+    start: 'top 88%',
+    individualTrigger: true,
+  });
 
-  const featuredProjects = getFeaturedProjects();
+  useIsomorphicLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const ctx = gsap.context(() => {
+      const masks = grid.querySelectorAll<HTMLElement>('[data-featured-work-mask]');
+      masks.forEach((mask) => {
+        gsap.fromTo(
+          mask,
+          { clipPath: 'inset(7% 0% 7% 0%)' },
+          {
+            clipPath: 'inset(0% 0% 0% 0%)',
+            duration: 0.96,
+            ease: 'power3.out',
+            clearProps: 'clipPath',
+            scrollTrigger: {
+              trigger: mask,
+              start: 'top 88%',
+              toggleActions: 'play none none reverse',
+            },
+          }
+        );
+      });
+    }, grid);
+
+    return () => ctx.revert();
+  }, []);
+
+  const featuredProjects = projects
+    .filter((p) => p.status === 'published' && p.featured)
+    .sort((a, b) => (a.featuredOrder ?? a.sortOrder ?? 99) - (b.featuredOrder ?? b.sortOrder ?? 99))
+    .slice(0, 4);
 
   if (featuredProjects.length === 0) {
     return null;
   }
 
   const [leadProject, ...secondaryProjects] = featuredProjects;
-  const leadClient = getProjectClient(leadProject);
-  const leadClientLabel = leadClient?.name || leadProject.clientName;
   const leadHref = getProjectHref(leadProject.slug);
 
   return (
@@ -42,27 +94,31 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
         {/* 12-Column Editorial Header */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 lg:items-end mb-16 lg:mb-24">
           <div ref={headerRef} className="lg:col-span-8">
-            <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-              SELECTED WORK
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#A8A8A8] block mb-5"
+            >
+              {workCfg.eyebrow}
             </span>
 
             <h2 className="heading-section text-white">
               <span className="block overflow-hidden py-[0.04em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  Ideas made visible.
+                  {workCfg.headingLine1}
                 </span>
               </span>
               <span className="block overflow-hidden py-[0.04em] -my-[0.02em]">
                 <span data-reveal-line className="block text-[#A8A8A8]">
-                  Creativity made <span className="text-[#F8C311]">impactful.</span>
+                  {workCfg.headingLine2Prefix}{' '}
+                  <span className="text-[#F8C311]">{workCfg.headingLine2Highlight}</span>
                 </span>
               </span>
             </h2>
           </div>
 
-          <div className="lg:col-span-4 flex lg:justify-end">
+          <div ref={ctaRef} className="lg:col-span-4 flex lg:justify-end">
             <BrandButton variant="gold" size="md" onClick={() => onNavigate('/work')}>
-              View All Projects
+              {workCfg.ctaLabel}
             </BrandButton>
           </div>
         </div>
@@ -84,7 +140,10 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
               aria-label={`${leadProject.title} — ${leadProject.services.join(', ')}`}
               className="group relative block pb-8 border-b border-white/[0.1] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311]"
             >
-              <div className="relative aspect-[16/10] lg:aspect-[16/9] w-full overflow-hidden rounded-none bg-[#161616] border border-white/[0.1] transition-colors duration-300 group-hover:border-white/[0.22]">
+              <div
+                data-featured-work-mask
+                className="relative aspect-[16/10] lg:aspect-[16/9] w-full overflow-hidden rounded-none bg-[#161616] border border-white/[0.1] transition-colors duration-300 group-hover:border-white/[0.22]"
+              >
                 <ProjectCoverVisual
                   project={leadProject}
                   size="hero"
@@ -133,8 +192,6 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
 
           {/* Secondary Editorial Projects */}
           {secondaryProjects.map((project, index) => {
-            const linkedClient = getProjectClient(project);
-            const clientLabel = linkedClient?.name || project.clientName;
             const href = getProjectHref(project.slug);
             const isTrailingFullWidth =
               secondaryProjects.length === 3 && index === 2;
@@ -157,6 +214,7 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
                     className="group relative block pb-8 border-b border-white/[0.1] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311]"
                   >
                     <div
+                      data-featured-work-mask
                       className={`relative ${
                         project.coverPresentation === 'artwork'
                           ? 'aspect-[3/2]'
@@ -222,7 +280,10 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
                   aria-label={`${project.title} — ${project.services.join(', ')}`}
                   className="group relative block pb-6 border-b border-white/[0.1] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311]"
                 >
-                  <div className="relative aspect-[3/2] overflow-hidden rounded-none bg-[#161616] border border-white/[0.1] transition-colors duration-300 group-hover:border-white/[0.22]">
+                  <div
+                    data-featured-work-mask
+                    className="relative aspect-[3/2] overflow-hidden rounded-none bg-[#161616] border border-white/[0.1] transition-colors duration-300 group-hover:border-white/[0.22]"
+                  >
                     <ProjectCoverVisual project={project} size="default" />
 
                     <div

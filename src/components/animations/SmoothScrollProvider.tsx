@@ -54,6 +54,10 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
       window.history.scrollRestoration = 'manual';
     }
     ScrollTrigger.clearScrollMemory('manual');
+    ScrollTrigger.config({
+      ignoreMobileResize: true,
+      limitCallbacks: true,
+    });
 
     const prefersReducedMotion = window.matchMedia(
       '(prefers-reduced-motion: reduce)'
@@ -65,9 +69,9 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
     }
 
     const lenis = new Lenis({
-      lerp: 0.085,
+      lerp: 0.08,
       smoothWheel: true,
-      wheelMultiplier: 1,
+      wheelMultiplier: 0.95,
       touchMultiplier: 1,
       syncTouch: false,
       autoResize: true,
@@ -97,13 +101,19 @@ export function SmoothScrollProvider({ children }: { children: ReactNode }) {
       resizeTimer = window.setTimeout(() => {
         lenis.resize();
         ScrollTrigger.refresh();
-      }, 120);
+      }, 140);
     };
 
+    let lastBodyHeight = document.body?.scrollHeight ?? 0;
     const bodyObserver =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => {
             lenis.resize();
+            const nextHeight = document.body?.scrollHeight ?? 0;
+            if (Math.abs(nextHeight - lastBodyHeight) > 8) {
+              lastBodyHeight = nextHeight;
+              syncDimensions();
+            }
           })
         : null;
 

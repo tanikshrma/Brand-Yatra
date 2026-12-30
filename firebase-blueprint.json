@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized Brand Yatra CMS administrator profile and RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "editor"] },
+        "active": { "type": "boolean" },
+        "addedBy": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "active", "createdAt", "updatedAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Pre-authorized admin email invitation created strictly by a super admin.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "editor"] },
+        "active": { "type": "boolean" },
+        "invitedBy": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "active", "invitedBy", "createdAt", "updatedAt"]
+    },
+    "SiteConfigDocument": {
+      "title": "SiteConfigDocument",
+      "description": "Structured Brand Yatra CMS site configuration documents (global, homepage, about, process, navigation, seo, legal).",
+      "type": "object",
+      "properties": {
+        "docKey": {
+          "type": "string",
+          "enum": ["global", "homepage", "about", "process", "navigation", "seo", "legal"]
+        },
+        "payload": { "type": "object" },
+        "updatedBy": { "type": "string", "maxLength": 180 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["docKey", "payload", "updatedAt"]
+    },
+    "ServiceRecord": {
+      "title": "ServiceRecord",
+      "description": "Agency service capability page and homepage slider entry.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]+$", "maxLength": 100 },
+        "number": { "type": "string", "maxLength": 10 },
+        "sortOrder": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "navigationLabel": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "eyebrow": { "type": "string", "maxLength": 140 },
+        "shortDescription": { "type": "string", "maxLength": 500 },
+        "heroImage": { "type": "string", "maxLength": 800 },
+        "heroImageAlt": { "type": "string", "maxLength": 400 },
+        "seoTitle": { "type": "string", "maxLength": 180 },
+        "seoDescription": { "type": "string", "maxLength": 360 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "number", "sortOrder", "status", "title", "navigationLabel", "shortDescription", "createdAt", "updatedAt"]
+    },
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "Portfolio case study managed through CMS with draft/published and featured flags.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]+$", "maxLength": 120 },
+        "number": { "type": "string", "maxLength": 10 },
+        "sortOrder": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "featured": { "type": "boolean" },
+        "featuredOrder": { "type": "number" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "clientId": { "type": "string", "maxLength": 120 },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "industry": { "type": "string", "maxLength": 140 },
+        "category": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 600 },
+        "coverImage": { "type": "string", "maxLength": 800 },
+        "seoTitle": { "type": "string", "maxLength": 180 },
+        "seoDescription": { "type": "string", "maxLength": 360 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "number", "sortOrder", "status", "featured", "title", "clientName", "category", "coverImage", "createdAt", "updatedAt"]
+    },
+    "ClientRecord": {
+      "title": "ClientRecord",
+      "description": "Client brand record and logo plate settings.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]+$", "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "industry": { "type": "string", "maxLength": 120 },
+        "logo": { "type": "string", "maxLength": 800 },
+        "logoAlt": { "type": "string", "maxLength": 300 },
+        "logoFit": { "type": "string", "enum": ["compact", "standard", "wide"] },
+        "adaptWhiteInkToDark": { "type": "boolean" },
+        "website": { "type": "string", "maxLength": 300 },
+        "verified": { "type": "boolean" },
+        "featured": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "verified", "featured", "sortOrder", "status", "createdAt", "updatedAt"]
+    },
+    "ArticleRecord": {
+      "title": "ArticleRecord",
+      "description": "Editorial insight / blog article supporting draft and published states.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "pattern": "^[a-z0-9-]+$", "maxLength": 140 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 80 },
+        "excerpt": { "type": "string", "maxLength": 500 },
+        "featuredImage": { "type": "string", "maxLength": 800 },
+        "imageAlt": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "featured": { "type": "boolean" },
+        "featuredOnHome": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "seoTitle": { "type": "string", "maxLength": 180 },
+        "seoDescription": { "type": "string", "maxLength": 360 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "title", "category", "excerpt", "featuredImage", "status", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "LeadInquiry": {
+      "title": "LeadInquiry",
+      "description": "Private customer project inquiry collected from public contact forms. Never readable publicly.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "company": { "type": "string", "maxLength": 120 },
+        "service": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "budget": { "type": "string", "maxLength": 80 },
+        "projectDetails": { "type": "string", "minLength": 15, "maxLength": 4000 },
+        "privacyConsent": { "type": "boolean" },
+        "source": { "type": "string", "enum": ["contact_page", "lets_talk_modal"] },
+        "status": { "type": "string", "enum": ["new", "contacted", "qualified", "archived"] },
+        "notes": { "type": "string", "maxLength": 4000 },
+        "emailDelivered": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "service", "projectDetails", "privacyConsent", "source", "status", "notes", "createdAt", "updatedAt"]
+    },
+    "MediaAsset": {
+      "title": "MediaAsset",
+      "description": "Media asset uploaded to Cloudinary (no Blaze billing required) and indexed for CMS Media Library.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "url": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "storagePath": { "type": "string", "maxLength": 500 },
+        "cloudinaryPublicId": { "type": "string", "maxLength": 500 },
+        "cloudinaryType": { "type": "string", "enum": ["upload", "private", "authenticated"] },
+        "visibility": { "type": "string", "enum": ["published", "draft"] },
+        "altText": { "type": "string", "maxLength": 400 },
+        "contentType": { "type": "string", "maxLength": 80 },
+        "sizeBytes": { "type": "number" },
+        "width": { "type": "number" },
+        "height": { "type": "number" },
+        "format": { "type": "string", "maxLength": 20 },
+        "folder": { "type": "string", "maxLength": 80 },
+        "uploadedBy": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "url", "storagePath", "altText", "contentType", "sizeBytes", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Admin RBAC roster restricting CMS access to verified administrators."
+    },
+    "/adminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Invite allowlist created by super admins to authorize new CMS administrators."
+    },
+    "/site_config/{docId}": {
+      "schema": { "$ref": "#/entities/SiteConfigDocument" },
+      "description": "Singleton CMS site configuration documents for global settings, homepage, about, process, navigation, SEO, and legal copy."
+    },
+    "/services/{serviceId}": {
+      "schema": { "$ref": "#/entities/ServiceRecord" },
+      "description": "Agency service definitions and dedicated service page content."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectRecord" },
+      "description": "Portfolio case studies with draft/published states and homepage featured ordering."
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/ClientRecord" },
+      "description": "Client brand records and logo plate settings."
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/ArticleRecord" },
+      "description": "Insights & blog articles rendered across homepage highlights and /insights."
+    },
+    "/leads/{leadId}": {
+      "schema": { "$ref": "#/entities/LeadInquiry" },
+      "description": "Private visitor inquiries captured via validated contact forms."
+    },
+    "/media/{mediaId}": {
+      "schema": { "$ref": "#/entities/MediaAsset" },
+      "description": "Cloudinary media asset metadata and public ID registry managed inside the CMS Media Library."
+    }
+  }
+}

@@ -9,6 +9,8 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
+  useRef,
   useState,
 } from 'react';
 import gsap from 'gsap';
@@ -21,6 +23,8 @@ import { Header } from './components/layout/Header';
 import { Footer } from './components/layout/Footer';
 import { GlobalInteractions } from './components/ui/GlobalInteractions';
 import { ScrollToTopButton } from './components/ui/ScrollToTopButton';
+import { CmsErrorBoundary } from './components/ui/CmsErrorBoundary';
+import { CmsProvider, useCms } from './context/CmsContext';
 import { Hero } from './components/home/Hero';
 import { About } from './components/home/About';
 import { Services } from './components/home/Services';
@@ -30,22 +34,17 @@ import { Process } from './components/home/Process';
 import { WhyBrandYatra } from './components/home/WhyBrandYatra';
 import { Insights } from './components/home/Insights';
 import { ProjectCTA } from './components/home/ProjectCTA';
-import {
-  AppRoute,
-  ServicePageData,
-  getServiceBySlug,
-} from './data/services';
-import {
-  PortfolioProject,
-  getPublishedProjectBySlug,
-} from './data/projects';
-import {
-  ArticleData,
-  getPublishedArticleBySlug,
-} from './data/articles';
+import type { AppRoute } from './data/services';
+import type {
+  CmsArticleRecord,
+  CmsProjectRecord,
+  CmsServiceRecord,
+  SiteConfigBundle,
+} from './cms/types';
+import { listAllArticles, listAllProjects, listAllServices } from './cms/service';
 import type { LegalDocSlug } from './pages/LegalPage';
 
-/* Code-split secondary route bundles for optimal initial homepage LCP/INP */
+/* Code-split secondary route bundles & CMS dashboard for optimal public LCP/INP */
 const AboutPage = lazy(() =>
   import('./pages/AboutPage').then((m) => ({ default: m.AboutPage }))
 );
@@ -76,6 +75,9 @@ const LegalPage = lazy(() =>
 const NotFoundPage = lazy(() =>
   import('./pages/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
 );
+const AdminPage = lazy(() =>
+  import('./pages/AdminPage').then((m) => ({ default: m.AdminPage }))
+);
 const LetsTalkModal = lazy(() =>
   import('./components/contact/LetsTalkModal').then((m) => ({
     default: m.LetsTalkModal,
@@ -89,31 +91,18 @@ function getNormalizedRoute(): AppRoute {
   return window.location.pathname.replace(/\/+$/, '') || '/';
 }
 
-function getQueryServiceParam(): string | undefined {
+function getQueryParam(key: string): string | undefined {
   if (typeof window === 'undefined') return undefined;
-  const val = new URLSearchParams(window.location.search).get('service');
+  const val = new URLSearchParams(window.location.search).get(key);
   return val ? val : undefined;
 }
 
-function resolveServiceFromPath(pathname: AppRoute): ServicePageData | undefined {
-  if (!pathname.startsWith('/services/')) return undefined;
-  const slug = pathname.slice('/services/'.length);
-  if (!slug || slug.includes('/')) return undefined;
-  return getServiceBySlug(slug);
+function isPreviewModeActive(): boolean {
+  return getQueryParam('preview') === 'true';
 }
 
-function resolveProjectFromPath(pathname: AppRoute): PortfolioProject | undefined {
-  if (!pathname.startsWith('/work/')) return undefined;
-  const slug = pathname.slice('/work/'.length);
-  if (!slug || slug.includes('/')) return undefined;
-  return getPublishedProjectBySlug(slug);
-}
-
-function resolveArticleFromPath(pathname: AppRoute): ArticleData | undefined {
-  if (!pathname.startsWith('/insights/')) return undefined;
-  const slug = pathname.slice('/insights/'.length);
-  if (!slug || slug.includes('/')) return undefined;
-  return getPublishedArticleBySlug(slug);
+function isAdminPath(pathname: AppRoute): boolean {
+  return pathname === '/admin' || pathname.startsWith('/admin/');
 }
 
 function resolveLegalSlug(pathname: AppRoute): LegalDocSlug | undefined {
@@ -123,72 +112,63 @@ function resolveLegalSlug(pathname: AppRoute): LegalDocSlug | undefined {
   return undefined;
 }
 
-function updateRouteMetadata(route: AppRoute) {
+function ensureMetaRobots(noindex: boolean) {
   if (typeof document === 'undefined') return;
+  let robotsMeta = document.querySelector('meta[name="robots"]');
+  if (!robotsMeta) {
+    robotsMeta = document.createElement('meta');
+    robotsMeta.setAttribute('name', 'robots');
+    document.head.appendChild(robotsMeta);
+  }
+  robotsMeta.setAttribute('content', noindex ? 'noindex, nofollow' : 'index, follow');
+}
 
-  let title = '404 — Page Not Found | Brand Yatra';
+function updateRouteMetadata(params: {
+  route: AppRoute;
+  siteConfig: SiteConfigBundle;
+  matchedService?: CmsServiceRecord;
+  matchedProject?: CmsProjectRecord;
+  matchedArticle?: CmsArticleRecord;
+}) {
+  if (typeof document === 'undefined') return;
+  const { route, siteConfig, matchedService, matchedProject, matchedArticle } = params;
+  const brand = siteConfig.global.brandName || 'Brand Yatra';
+
+  if (isAdminPath(route)) {
+    document.title = `CMS Admin Dashboard — ${brand}`;
+    ensureMetaRobots(true);
+    return;
+  }
+
+  ensureMetaRobots(isPreviewModeActive());
+
+  let title = `404 — Page Not Found | ${brand}`;
   let description =
-    'The requested page could not be found. Explore Brand Yatra’s branding, web development, digital marketing and creative capabilities.';
+    `The requested page could not be found. Explore ${brand}’s branding, web development, digital marketing and creative capabilities.`;
   let ogType = 'website';
-  let ogImagePath = '/images/home/hero-creative-studio-wide.jpg';
+  let ogImagePath =
+    siteConfig.seo.defaultOgImage || '/images/home/hero-creative-studio-wide.jpg';
 
-  if (route === '/') {
-    title = 'Brand Yatra — Creative Digital Marketing Agency';
-    description =
-      'Brand Yatra helps startups and growing businesses scale online with practical branding, fast websites, local SEO, social media and lead generation.';
-  } else if (route === '/about') {
-    title = 'About Us — Brand Yatra | Creative Digital Marketing Agency';
-    description =
-      'Meet Brand Yatra — a dedicated branding, web development and digital marketing partner built for startups and growing brands.';
-  } else if (route === '/work') {
-    title = 'Selected Work & Portfolio — Brand Yatra | Creative Digital Agency';
-    description =
-      'Explore Brand Yatra’s work across branding, websites, digital marketing and creative studio support for startups and growing brands.';
-  } else if (route === '/process') {
-    title = 'Our Process — Discover, Strategize, Create & Grow | Brand Yatra';
-    description =
-      'A simple four-step process—Discover, Strategize, Create and Grow—designed for busy founders and growing teams.';
-  } else if (route === '/insights') {
-    title = 'Insights & Journal — Brand Yatra | Startup & Brand Growth Guides';
-    description =
-      'Simple, practical guides from Brand Yatra on branding, websites, local SEO, social media and paid ads for startups and growing brands.';
-    ogImagePath = '/images/services/graphic-design-editorial.jpg';
-  } else if (route === '/contact') {
-    title = 'Contact Us — Start a Project | Brand Yatra';
-    description =
-      'Talk to Brand Yatra about branding, a business website, SEO, Google Ads or social media tailored to your budget.';
-  } else if (route === '/privacy-policy') {
-    title = 'Privacy Policy | Brand Yatra';
-    description =
-      'Read how Brand Yatra collects, protects and handles project inquiry and contact information.';
-  } else if (route === '/terms') {
-    title = 'Terms & Conditions | Brand Yatra';
-    description =
-      'Review the Terms & Conditions governing use of the Brand Yatra website and published creative materials.';
-  } else if (route === '/cookie-policy') {
-    title = 'Cookie Policy | Brand Yatra';
-    description =
-      'Learn how Brand Yatra uses minimal technical browser storage for reliable website operation.';
-  } else {
-    const matchedService = resolveServiceFromPath(route);
-    const matchedProject = resolveProjectFromPath(route);
-    const matchedArticle = resolveArticleFromPath(route);
-    if (matchedService) {
-      title = matchedService.seoTitle;
-      description = matchedService.seoDescription;
-      ogImagePath = matchedService.heroImage;
-    } else if (matchedProject) {
-      title = matchedProject.seoTitle;
-      description = matchedProject.seoDescription;
-      if (matchedProject.coverImage) {
-        ogImagePath = matchedProject.coverImage;
-      }
-    } else if (matchedArticle) {
-      title = matchedArticle.seoTitle;
-      description = matchedArticle.seoDescription;
-      ogType = 'article';
-      ogImagePath = matchedArticle.featuredImage;
+  const routeEntry = siteConfig.seo.routes[route];
+  if (routeEntry) {
+    title = routeEntry.title;
+    description = routeEntry.description;
+    if (routeEntry.ogImage) {
+      ogImagePath = routeEntry.ogImage;
     }
+  } else if (matchedService) {
+    title = matchedService.seoTitle;
+    description = matchedService.seoDescription;
+    if (matchedService.heroImage) ogImagePath = matchedService.heroImage;
+  } else if (matchedProject) {
+    title = matchedProject.seoTitle;
+    description = matchedProject.seoDescription;
+    if (matchedProject.coverImage) ogImagePath = matchedProject.coverImage;
+  } else if (matchedArticle) {
+    title = matchedArticle.seoTitle;
+    description = matchedArticle.seoDescription;
+    ogType = 'article';
+    if (matchedArticle.featuredImage) ogImagePath = matchedArticle.featuredImage;
   }
 
   document.title = title;
@@ -276,6 +256,8 @@ function RouteScrollReset({
 }
 
 function AppShell() {
+  const { siteConfig, services, projects, articles, isAdmin } = useCms();
+
   const [currentPath, setCurrentPath] = useState<AppRoute>(getNormalizedRoute);
   const [pendingHash, setPendingHash] = useState<string | null>(() =>
     typeof window !== 'undefined' && window.location.hash
@@ -283,13 +265,48 @@ function AppShell() {
       : null
   );
   const [preselectedService, setPreselectedService] = useState<string | undefined>(
-    getQueryServiceParam
+    () => getQueryParam('service')
+  );
+  const [previewEnabled, setPreviewEnabled] = useState<boolean>(isPreviewModeActive);
+  const [adminDraftServices, setAdminDraftServices] = useState<CmsServiceRecord[] | null>(
+    null
+  );
+  const [adminDraftProjects, setAdminDraftProjects] = useState<CmsProjectRecord[] | null>(
+    null
+  );
+  const [adminDraftArticles, setAdminDraftArticles] = useState<CmsArticleRecord[] | null>(
+    null
   );
   const [isLetsTalkOpen, setIsLetsTalkOpen] = useState(false);
   const [hasLoadedModal, setHasLoadedModal] = useState(false);
   const [modalService, setModalService] = useState<string | undefined>(undefined);
 
+  const mainRef = useRef<HTMLElement | null>(null);
+  const hasMountedRouteRef = useRef(false);
   const { scrollTo, resetScrollTop, resizeScroll } = useSmoothScroll();
+
+  const isAdminRoute = isAdminPath(currentPath);
+
+  /* Load draft records ONLY when authenticated admin explicitly opens ?preview=true */
+  useEffect(() => {
+    if (!previewEnabled || !isAdmin || isAdminRoute) {
+      return;
+    }
+    let active = true;
+    Promise.all([listAllServices(), listAllProjects(), listAllArticles()])
+      .then(([allSrv, allProj, allArt]) => {
+        if (!active) return;
+        setAdminDraftServices(allSrv);
+        setAdminDraftProjects(allProj);
+        setAdminDraftArticles(allArt);
+      })
+      .catch(() => {
+        /* Fallback cleanly to public lists */
+      });
+    return () => {
+      active = false;
+    };
+  }, [previewEnabled, isAdmin, isAdminRoute, currentPath]);
 
   const handleNavigate = useCallback(
     (nextPath: AppRoute, hash?: string) => {
@@ -298,10 +315,9 @@ function AppShell() {
       const searchSuffix = rawSearch ? `?${rawSearch}` : '';
       const fullUrl = `${normalizedNext}${searchSuffix}${hash ?? ''}`;
 
-      const nextServiceParam = rawSearch
-        ? new URLSearchParams(rawSearch).get('service') ?? undefined
-        : undefined;
-      setPreselectedService(nextServiceParam);
+      const params = rawSearch ? new URLSearchParams(rawSearch) : null;
+      setPreselectedService(params?.get('service') ?? undefined);
+      setPreviewEnabled(params?.get('preview') === 'true');
 
       if (normalizedNext !== currentPath || searchSuffix !== window.location.search) {
         if (!hash) {
@@ -336,7 +352,8 @@ function AppShell() {
         resetScrollTop();
       }
       setCurrentPath(route);
-      setPreselectedService(getQueryServiceParam());
+      setPreselectedService(getQueryParam('service'));
+      setPreviewEnabled(isPreviewModeActive());
       setPendingHash(nextHash);
     };
 
@@ -351,8 +368,104 @@ function AppShell() {
     }
   }, [currentPath, pendingHash, resetScrollTop]);
 
+  /* Subtle editorial route entrance transition on public client navigation */
+  useIsomorphicLayoutEffect(() => {
+    if (!hasMountedRouteRef.current) {
+      hasMountedRouteRef.current = true;
+      return;
+    }
+
+    if (isAdminRoute) return;
+
+    const mainEl = mainRef.current;
+    if (!mainEl) return;
+
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const tween = gsap.fromTo(
+      mainEl,
+      { opacity: 0, y: 10 },
+      {
+        opacity: 1,
+        y: 0,
+        duration: 0.42,
+        ease: 'power3.out',
+        clearProps: 'transform,opacity',
+      }
+    );
+
+    return () => {
+      tween.kill();
+    };
+  }, [currentPath, isAdminRoute]);
+
+  const effectiveServices = useMemo(
+    () =>
+      previewEnabled && isAdmin && adminDraftServices ? adminDraftServices : services,
+    [previewEnabled, isAdmin, adminDraftServices, services]
+  );
+
+  const effectiveProjects = useMemo(
+    () =>
+      previewEnabled && isAdmin && adminDraftProjects ? adminDraftProjects : projects,
+    [previewEnabled, isAdmin, adminDraftProjects, projects]
+  );
+
+  const effectiveArticles = useMemo(
+    () =>
+      previewEnabled && isAdmin && adminDraftArticles ? adminDraftArticles : articles,
+    [previewEnabled, isAdmin, adminDraftArticles, articles]
+  );
+
+  const matchedService = useMemo(() => {
+    if (!currentPath.startsWith('/services/')) return undefined;
+    const slug = currentPath.slice('/services/'.length);
+    if (!slug || slug.includes('/')) return undefined;
+    const candidate = effectiveServices.find((s) => s.slug === slug);
+    if (!candidate) return undefined;
+    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
+      return undefined;
+    }
+    return candidate;
+  }, [currentPath, effectiveServices, previewEnabled, isAdmin]);
+
+  const matchedProject = useMemo(() => {
+    if (!currentPath.startsWith('/work/')) return undefined;
+    const slug = currentPath.slice('/work/'.length);
+    if (!slug || slug.includes('/')) return undefined;
+    const candidate = effectiveProjects.find((p) => p.slug === slug);
+    if (!candidate) return undefined;
+    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
+      return undefined;
+    }
+    return candidate;
+  }, [currentPath, effectiveProjects, previewEnabled, isAdmin]);
+
+  const matchedArticle = useMemo(() => {
+    if (!currentPath.startsWith('/insights/')) return undefined;
+    const slug = currentPath.slice('/insights/'.length);
+    if (!slug || slug.includes('/')) return undefined;
+    const candidate = effectiveArticles.find((a) => a.slug === slug);
+    if (!candidate) return undefined;
+    if (candidate.status !== 'published' && !(previewEnabled && isAdmin)) {
+      return undefined;
+    }
+    return candidate;
+  }, [currentPath, effectiveArticles, previewEnabled, isAdmin]);
+
+  const matchedLegalSlug = resolveLegalSlug(currentPath);
+
   useEffect(() => {
-    updateRouteMetadata(currentPath);
+    updateRouteMetadata({
+      route: currentPath,
+      siteConfig,
+      matchedService,
+      matchedProject,
+      matchedArticle,
+    });
 
     if (pendingHash) {
       const hashTarget = pendingHash;
@@ -381,143 +494,209 @@ function AppShell() {
       window.cancelAnimationFrame(rafId);
       window.clearTimeout(refreshTimer);
     };
-  }, [currentPath, pendingHash, scrollTo, resetScrollTop, resizeScroll]);
+  }, [
+    currentPath,
+    siteConfig,
+    matchedService,
+    matchedProject,
+    matchedArticle,
+    pendingHash,
+    scrollTo,
+    resetScrollTop,
+    resizeScroll,
+  ]);
 
-  const matchedService = resolveServiceFromPath(currentPath);
-  const matchedProject = resolveProjectFromPath(currentPath);
-  const matchedArticle = resolveArticleFromPath(currentPath);
-  const matchedLegalSlug = resolveLegalSlug(currentPath);
+  if (isAdminRoute) {
+    return (
+      <GlobalInteractions disableEffects>
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#F7F7F5] text-[#111111] flex items-center justify-center">
+              <div className="flex flex-col items-center gap-3">
+                <div className="w-8 h-8 rounded-full border-2 border-[#111111]/15 border-t-[#F8C311] animate-spin" />
+                <p className="text-xs font-medium uppercase tracking-[0.16em] text-[#555555]">
+                  Loading CMS Workspace
+                </p>
+              </div>
+            </div>
+          }
+        >
+          <AdminPage onNavigatePublic={handleNavigate} />
+        </Suspense>
+      </GlobalInteractions>
+    );
+  }
+
+  const vis = siteConfig.homepage.sectionVisibility;
+  const isDraftPreview =
+    previewEnabled &&
+    isAdmin &&
+    Boolean(
+      (matchedService && matchedService.status === 'draft') ||
+        (matchedProject && matchedProject.status === 'draft') ||
+        (matchedArticle && matchedArticle.status === 'draft')
+    );
 
   return (
-    <div
-      data-cursor-theme="dark"
-      className="min-h-screen bg-[#0D0D0D] text-white flex flex-col"
-    >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2.5 focus:bg-[#F8C311] focus:text-[#0D0D0D] focus:text-xs focus:font-semibold focus:uppercase focus:tracking-[0.12em] focus:outline-none"
+    <GlobalInteractions>
+      <div
+        data-cursor-theme="dark"
+        className="min-h-screen bg-[#0D0D0D] text-white flex flex-col"
       >
-        Skip to main content
-      </a>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[120] focus:px-4 focus:py-2.5 focus:bg-[#F8C311] focus:text-[#0D0D0D] focus:text-xs focus:font-semibold focus:uppercase focus:tracking-[0.12em] focus:outline-none"
+        >
+          Skip to main content
+        </a>
 
-      <Header
-        currentPath={currentPath}
-        onNavigate={handleNavigate}
-        onStartProject={handleStartProject}
-      />
+        {isDraftPreview && (
+          <div className="fixed bottom-4 left-4 z-[110] flex items-center gap-3 bg-[#141414]/95 border border-[#F8C311] px-4 py-2.5 shadow-xl">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#F8C311]">
+              Draft Preview Mode
+            </span>
+            <button
+              type="button"
+              onClick={() => handleNavigate('/admin')}
+              className="text-[11px] font-semibold uppercase tracking-[0.12em] px-2.5 py-1 bg-[#F8C311] text-[#0D0D0D] cursor-pointer hover:bg-[#ffcf33]"
+            >
+              Back to CMS
+            </button>
+          </div>
+        )}
 
-      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
-        {currentPath === '/' ? (
-          <>
-            <Hero
-              onStartProject={handleStartProject}
+        <Header
+          currentPath={currentPath}
+          onNavigate={handleNavigate}
+          onStartProject={handleStartProject}
+        />
+
+        <main
+          id="main-content"
+          ref={mainRef}
+          tabIndex={-1}
+          className="flex-1 outline-none"
+        >
+          {currentPath === '/' ? (
+            <>
+              {vis.hero && (
+                <Hero
+                  onStartProject={handleStartProject}
+                  onNavigate={handleNavigate}
+                />
+              )}
+              {vis.about && (
+                <About onNavigateAbout={() => handleNavigate('/about')} />
+              )}
+              {vis.clients && <SelectedClients />}
+              {vis.services && <Services onNavigate={handleNavigate} />}
+              {vis.featuredWork && <FeaturedWork onNavigate={handleNavigate} />}
+              {vis.process && <Process />}
+              {vis.whyBrandYatra && <WhyBrandYatra />}
+              {vis.insights && <Insights onNavigate={handleNavigate} />}
+              {vis.cta && (
+                <ProjectCTA
+                  onStartProject={() => handleStartProject()}
+                  onNavigateAbout={() => handleNavigate('/about')}
+                />
+              )}
+            </>
+          ) : (
+            <Suspense
+              fallback={
+                <div className="min-h-screen bg-[#0D0D0D]" aria-busy="true" />
+              }
+            >
+              <RouteScrollReset
+                routeKey={currentPath}
+                hasPendingHash={Boolean(pendingHash)}
+              />
+              {currentPath === '/about' ? (
+                <AboutPage
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : currentPath === '/work' ? (
+                <WorkPage
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : currentPath === '/process' ? (
+                <ProcessPage
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : currentPath === '/insights' ? (
+                <InsightsPage
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : currentPath === '/contact' ? (
+                <ContactPage
+                  initialService={preselectedService}
+                  onNavigate={handleNavigate}
+                />
+              ) : matchedLegalSlug ? (
+                <LegalPage slug={matchedLegalSlug} onNavigate={handleNavigate} />
+              ) : matchedArticle ? (
+                <ArticleDetailPage
+                  key={matchedArticle.slug}
+                  article={matchedArticle}
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : matchedProject ? (
+                <ProjectDetailPage
+                  key={matchedProject.slug}
+                  project={matchedProject}
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : matchedService ? (
+                <DynamicServicePage
+                  key={matchedService.slug}
+                  service={matchedService}
+                  onNavigate={handleNavigate}
+                  onStartProject={handleStartProject}
+                />
+              ) : (
+                <NotFoundPage onNavigate={handleNavigate} />
+              )}
+            </Suspense>
+          )}
+        </main>
+
+        <Footer
+          currentPath={currentPath}
+          onNavigate={handleNavigate}
+          onStartProject={handleStartProject}
+        />
+
+        <ScrollToTopButton />
+
+        {hasLoadedModal && (
+          <Suspense fallback={null}>
+            <LetsTalkModal
+              isOpen={isLetsTalkOpen}
+              initialService={modalService}
+              onClose={() => setIsLetsTalkOpen(false)}
               onNavigate={handleNavigate}
             />
-            <About onNavigateAbout={() => handleNavigate('/about')} />
-            <SelectedClients />
-            <Services onNavigate={handleNavigate} />
-            <FeaturedWork onNavigate={handleNavigate} />
-            <Process />
-            <WhyBrandYatra />
-            <Insights onNavigate={handleNavigate} />
-            <ProjectCTA
-              onStartProject={() => handleStartProject()}
-              onNavigateAbout={() => handleNavigate('/about')}
-            />
-          </>
-        ) : (
-          <Suspense
-            fallback={
-              <div className="min-h-screen bg-[#0D0D0D]" aria-busy="true" />
-            }
-          >
-            <RouteScrollReset
-              routeKey={currentPath}
-              hasPendingHash={Boolean(pendingHash)}
-            />
-            {currentPath === '/about' ? (
-              <AboutPage
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : currentPath === '/work' ? (
-              <WorkPage
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : currentPath === '/process' ? (
-              <ProcessPage
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : currentPath === '/insights' ? (
-              <InsightsPage
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : currentPath === '/contact' ? (
-              <ContactPage
-                initialService={preselectedService}
-                onNavigate={handleNavigate}
-              />
-            ) : matchedLegalSlug ? (
-              <LegalPage slug={matchedLegalSlug} onNavigate={handleNavigate} />
-            ) : matchedArticle ? (
-              <ArticleDetailPage
-                key={matchedArticle.slug}
-                article={matchedArticle}
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : matchedProject ? (
-              <ProjectDetailPage
-                key={matchedProject.slug}
-                project={matchedProject}
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : matchedService ? (
-              <DynamicServicePage
-                key={matchedService.slug}
-                service={matchedService}
-                onNavigate={handleNavigate}
-                onStartProject={handleStartProject}
-              />
-            ) : (
-              <NotFoundPage onNavigate={handleNavigate} />
-            )}
           </Suspense>
         )}
-      </main>
-
-      <Footer
-        currentPath={currentPath}
-        onNavigate={handleNavigate}
-        onStartProject={handleStartProject}
-      />
-
-      <ScrollToTopButton />
-
-      {hasLoadedModal && (
-        <Suspense fallback={null}>
-          <LetsTalkModal
-            isOpen={isLetsTalkOpen}
-            initialService={modalService}
-            onClose={() => setIsLetsTalkOpen(false)}
-            onNavigate={handleNavigate}
-          />
-        </Suspense>
-      )}
-    </div>
+      </div>
+    </GlobalInteractions>
   );
 }
 
 export default function App() {
   return (
-    <SmoothScrollProvider>
-      <GlobalInteractions>
-        <AppShell />
-      </GlobalInteractions>
-    </SmoothScrollProvider>
+    <CmsErrorBoundary>
+      <CmsProvider>
+        <SmoothScrollProvider>
+          <AppShell />
+        </SmoothScrollProvider>
+      </CmsProvider>
+    </CmsErrorBoundary>
   );
 }

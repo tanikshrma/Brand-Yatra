@@ -1,6 +1,13 @@
+import { useRef } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { AppRoute } from '../data/services';
-import { SITE_CONFIG } from '../data/site';
+import { useCms } from '../context/CmsContext';
+import {
+  useGSAPReveal,
+  useLineReveal,
+  useStaggerReveal,
+  useTextReveal,
+} from '../components/animations/gsapHooks';
 
 export type LegalDocSlug = 'privacy-policy' | 'terms' | 'cookie-policy';
 
@@ -9,116 +16,40 @@ interface LegalPageProps {
   onNavigate: (path: AppRoute, hash?: string) => void;
 }
 
-interface LegalSectionItem {
-  heading: string;
-  paragraphs: string[];
-}
-
-const LEGAL_CONTENT: Record<
-  LegalDocSlug,
-  {
-    eyebrow: string;
-    title: string;
-    intro: string;
-    sections: LegalSectionItem[];
-  }
-> = {
-  'privacy-policy': {
-    eyebrow: 'LEGAL · PRIVACY POLICY',
-    title: 'Privacy Policy',
-    intro:
-      'Brand Yatra respects your privacy and is committed to handling personal and business contact details transparently and responsibly.',
-    sections: [
-      {
-        heading: '1. Information We Collect',
-        paragraphs: [
-          'When you submit a project inquiry through our Contact page, we collect the information you voluntarily provide: your full name, email address, optional phone number, optional company or brand name, selected service interest, optional budget range and project details.',
-          'Basic technical request metadata (such as IP address) is processed momentarily on our server strictly to prevent automated spam and enforce rate limits.',
-        ],
-      },
-      {
-        heading: '2. How We Use Your Information',
-        paragraphs: [
-          'We use submitted inquiry details solely to review your project requirements, respond to your questions, prepare scope recommendations and communicate with you regarding potential collaboration.',
-          'Brand Yatra does not sell, rent or trade personal information to third-party marketers or data brokers.',
-        ],
-      },
-      {
-        heading: '3. Email Delivery & Data Security',
-        paragraphs: [
-          'Project inquiries are validated on our server and transmitted over encrypted HTTPS connections to our configured business inbox via our transactional email provider.',
-          'Access to inquiry correspondence is restricted to authorized Brand Yatra team members involved in client communication and project scoping.',
-        ],
-      },
-      {
-        heading: '4. Your Rights & Contact',
-        paragraphs: [
-          `You may request access to, correction of, or deletion of any inquiry details you have shared with us at any time by contacting ${SITE_CONFIG.contact.email}.`,
-        ],
-      },
-    ],
-  },
-  terms: {
-    eyebrow: 'LEGAL · TERMS OF USE',
-    title: 'Terms & Conditions',
-    intro:
-      'These Terms & Conditions govern your access to and use of the Brand Yatra website and its published creative, editorial and service materials.',
-    sections: [
-      {
-        heading: '1. Website Content & Intellectual Property',
-        paragraphs: [
-          'All text, brand marks, visual design systems, case study documentation and editorial articles published on this website are owned by Brand Yatra or used with permission of respective partner brands.',
-          'You may view and share links to public pages for informational purposes, but you may not copy, republish or commercially redistribute website assets without prior written consent.',
-        ],
-      },
-      {
-        heading: '2. Project Inquiries & Proposals',
-        paragraphs: [
-          'Submitting an inquiry through this website does not establish a formal agency-client engagement. Project scopes, deliverables, timelines and commercial terms take effect only upon execution of a mutually agreed written proposal or service agreement.',
-        ],
-      },
-      {
-        heading: '3. Accuracy & External Links',
-        paragraphs: [
-          'We strive to keep all service descriptions and editorial articles accurate and helpful. Any links to external platforms are provided for convenience; Brand Yatra is not responsible for the content or privacy practices of external websites.',
-        ],
-      },
-    ],
-  },
-  'cookie-policy': {
-    eyebrow: 'LEGAL · COOKIE POLICY',
-    title: 'Cookie Policy',
-    intro:
-      'Brand Yatra keeps browser storage minimal and focused on smooth website operation.',
-    sections: [
-      {
-        heading: '1. Essential Technical Operation',
-        paragraphs: [
-          'Our website uses minimal technical browser features strictly necessary to deliver responsive layouts, remember accessibility preferences (such as reduced-motion settings) and protect inquiry forms against automated abuse.',
-        ],
-      },
-      {
-        heading: '2. Managing Browser Preferences',
-        paragraphs: [
-          'Most web browsers allow you to review, block or clear site storage and cookies through your browser privacy settings at any time.',
-          `If you have questions about our privacy or cookie practices, please contact us at ${SITE_CONFIG.contact.email}.`,
-        ],
-      },
-    ],
-  },
-};
-
 export function LegalPage({ slug, onNavigate }: LegalPageProps) {
-  const doc = LEGAL_CONTENT[slug];
+  const { siteConfig } = useCms();
+  const doc = siteConfig.legal[slug];
+
+  const backLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const introRef = useRef<HTMLParagraphElement | null>(null);
+  const dividerRef = useRef<HTMLDivElement | null>(null);
+  const sectionsRef = useRef<HTMLDivElement | null>(null);
+  const footerNavRef = useRef<HTMLDivElement | null>(null);
+
+  useGSAPReveal(backLinkRef, { y: 12, duration: 0.6, start: 'top 95%' });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(introRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 94%' });
+  useLineReveal(dividerRef, { duration: 0.75, start: 'top 94%' });
+  useStaggerReveal(sectionsRef, {
+    y: 20,
+    stagger: 0.08,
+    duration: 0.72,
+    start: 'top 90%',
+    individualTrigger: true,
+  });
+  useGSAPReveal(footerNavRef, { y: 16, duration: 0.65, start: 'top 95%' });
 
   return (
     <article
+      key={slug}
       data-cursor-theme="dark"
       className="bg-[#0D0D0D] text-white pt-32 sm:pt-36 lg:pt-44 pb-24 lg:pb-32"
     >
       <div className="by-container">
         <div className="max-w-[780px]">
           <a
+            ref={backLinkRef}
             href="/contact"
             onClick={(e) => {
               e.preventDefault();
@@ -130,21 +61,35 @@ export function LegalPage({ slug, onNavigate }: LegalPageProps) {
             <span>BACK TO CONTACT</span>
           </a>
 
-          <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-            {doc.eyebrow}
-          </span>
+          <div ref={headerRef}>
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#A8A8A8] block mb-5"
+            >
+              {doc.eyebrow}
+            </span>
 
-          <h1 className="font-heading text-[52px] sm:text-[68px] lg:text-[84px] leading-[0.93] tracking-[0.014em] uppercase text-white">
-            {doc.title}
-          </h1>
+            <h1 className="font-heading text-[52px] sm:text-[68px] lg:text-[84px] leading-[0.93] tracking-[0.014em] uppercase text-white">
+              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                <span data-reveal-line className="block">
+                  {doc.title}
+                </span>
+              </span>
+            </h1>
+          </div>
 
-          <p className="mt-6 text-[17px] leading-[1.68] text-white/85">
+          <p
+            ref={introRef}
+            className="mt-6 text-[17px] leading-[1.68] text-white/85"
+          >
             {doc.intro}
           </p>
 
-          <div className="mt-12 pt-10 border-t border-white/[0.1] space-y-10">
+          <div ref={dividerRef} className="mt-12 h-px w-full bg-white/[0.1]" />
+
+          <div ref={sectionsRef} className="pt-10 space-y-10">
             {doc.sections.map((sec) => (
-              <section key={sec.heading}>
+              <section key={sec.heading} data-stagger-item>
                 <h2 className="font-heading text-[28px] sm:text-[32px] leading-[1.04] tracking-[0.02em] uppercase text-white">
                   {sec.heading}
                 </h2>
@@ -157,7 +102,10 @@ export function LegalPage({ slug, onNavigate }: LegalPageProps) {
             ))}
           </div>
 
-          <div className="mt-14 pt-8 border-t border-white/[0.1] flex flex-wrap items-center gap-6 text-[13.5px] text-[#A8A8A8]">
+          <div
+            ref={footerNavRef}
+            className="mt-14 pt-8 border-t border-white/[0.1] flex flex-wrap items-center gap-6 text-[13.5px] text-[#A8A8A8]"
+          >
             <a
               href="/privacy-policy"
               onClick={(e) => {

@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight } from 'lucide-react';
-import { BRAND_IMAGES } from '../../data/images';
-import { HERO_STATS, HeroStat } from '../../data/site';
-import { getVerifiedClients } from '../../data/clients';
-import { getProjectHref, getPublishedProjects } from '../../data/projects';
+import { HeroStat } from '../../data/site';
+import { getProjectHref } from '../../data/projects';
 import { AppRoute } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
+import type { CmsClientRecord, CmsProjectRecord } from '../../cms/types';
 import { BrandButton } from '../ui/BrandButton';
 import { useGlobalInteractions } from '../ui/GlobalInteractions';
 
@@ -65,7 +65,7 @@ function HeroBaselineStat({
   }, [isReady, stat.decimals, stat.numericValue]);
 
   return (
-    <div className="flex items-center gap-5 xl:gap-6">
+    <div data-hero-stat className="flex items-center gap-5 xl:gap-6">
       {showDivider && (
         <span
           aria-hidden="true"
@@ -91,23 +91,23 @@ interface HeroMarqueeItem {
   id: string;
   name: string;
   href: AppRoute;
-  wordmarkClass: string;
 }
 
-const WORDMARK_CLASSES = [
-  'font-semibold tracking-[0.06em] uppercase',
-  'font-semibold tracking-[0.12em] uppercase',
-  'font-heading text-[18px] tracking-[0.08em] uppercase',
-  'font-semibold tracking-[0.04em]',
-];
+const MARQUEE_WORDMARK_CLASS =
+  'font-heading text-[18px] leading-none tracking-[0.08em] uppercase';
 
-function getHeroMarqueeItems(): HeroMarqueeItem[] {
-  const verifiedClients = getVerifiedClients();
-  const publishedProjects = getPublishedProjects();
+function getHeroMarqueeItems(
+  clients: CmsClientRecord[],
+  projects: CmsProjectRecord[]
+): HeroMarqueeItem[] {
+  const verifiedClients = clients.filter(
+    (c) => c.verified && c.status !== 'draft'
+  );
+  const publishedProjects = projects.filter((p) => p.status === 'published');
 
   const baseItems: HeroMarqueeItem[] =
     verifiedClients.length > 0
-      ? verifiedClients.map((client, idx) => {
+      ? verifiedClients.map((client) => {
           const linkedProject = publishedProjects.find(
             (project) => project.clientId === client.id
           );
@@ -115,14 +115,12 @@ function getHeroMarqueeItems(): HeroMarqueeItem[] {
             id: client.id,
             name: client.name,
             href: linkedProject ? getProjectHref(linkedProject.slug) : '/work',
-            wordmarkClass: WORDMARK_CLASSES[idx % WORDMARK_CLASSES.length],
           };
         })
-      : publishedProjects.map((project, idx) => ({
+      : publishedProjects.map((project) => ({
           id: project.slug,
           name: project.title,
           href: getProjectHref(project.slug),
-          wordmarkClass: WORDMARK_CLASSES[idx % WORDMARK_CLASSES.length],
         }));
 
   if (baseItems.length === 0) return [];
@@ -141,9 +139,13 @@ function getHeroMarqueeItems(): HeroMarqueeItem[] {
 }
 
 export function Hero({ onStartProject, onNavigate }: HeroProps) {
-  const marqueeItems = getHeroMarqueeItems();
+  const { siteConfig, clients, projects } = useCms();
+  const heroCfg = siteConfig.homepage.hero;
+  const marqueeItems = getHeroMarqueeItems(clients, projects);
   const sectionRef = useRef<HTMLElement | null>(null);
   const bgWrapRef = useRef<HTMLDivElement | null>(null);
+  const bgImgRef = useRef<HTMLImageElement | null>(null);
+  const foregroundRef = useRef<HTMLDivElement | null>(null);
   const kickerRef = useRef<HTMLDivElement | null>(null);
   const line1Ref = useRef<HTMLSpanElement | null>(null);
   const line2Ref = useRef<HTMLSpanElement | null>(null);
@@ -168,6 +170,15 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
         paused: true,
         defaults: { ease: 'power3.out' },
       });
+
+      if (bgImgRef.current) {
+        tl.fromTo(
+          bgImgRef.current,
+          { scale: 1.07 },
+          { scale: 1, duration: 1.2, ease: 'power2.out', clearProps: 'transform' },
+          0
+        );
+      }
 
       tl.fromTo(
         kickerRef.current,
@@ -205,6 +216,22 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
           0.5
         );
 
+      const statItems = section.querySelectorAll('[data-hero-stat]');
+      if (statItems.length) {
+        tl.fromTo(
+          statItems,
+          { y: 10, opacity: 0 },
+          {
+            y: 0,
+            opacity: 1,
+            duration: 0.55,
+            stagger: 0.055,
+            clearProps: 'transform',
+          },
+          0.52
+        );
+      }
+
       heroTlRef.current = tl;
 
       /* Gentle scroll movement on the studio photograph without zoom distortion */
@@ -214,6 +241,25 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
           { yPercent: -2.5 },
           {
             yPercent: 4,
+            ease: 'none',
+            scrollTrigger: {
+              trigger: section,
+              start: 'top top',
+              end: 'bottom top',
+              scrub: 0.6,
+            },
+          }
+        );
+      }
+
+      /* Subtle scroll-scrubbed editorial exit drift on foreground hero copy */
+      if (foregroundRef.current) {
+        gsap.fromTo(
+          foregroundRef.current,
+          { y: 0, opacity: 1 },
+          {
+            y: -26,
+            opacity: 0.35,
             ease: 'none',
             scrollTrigger: {
               trigger: section,
@@ -252,7 +298,8 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
         className="absolute -inset-y-6 inset-x-0 pointer-events-none select-none will-change-transform"
       >
         <img
-          src={BRAND_IMAGES.home.heroWide}
+          ref={bgImgRef}
+          src={heroCfg.imageDesktop}
           alt=""
           loading="eager"
           decoding="async"
@@ -269,13 +316,16 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
       </div>
 
       {/* Main Flush-Left Editorial Hero Content */}
-      <div className="by-container relative z-10 flex-1 flex items-center py-6 lg:py-4">
+      <div
+        ref={foregroundRef}
+        className="by-container relative z-10 flex-1 flex items-center py-6 lg:py-4"
+      >
         <div className="max-w-[780px] text-left">
           <div
             ref={kickerRef}
             className="eyebrow-label text-[#A8A8A8] mb-5"
           >
-            BRAND YATRA — DIGITAL GROWTH FOR STARTUPS &amp; BRANDS
+            {heroCfg.kicker}
           </div>
 
           {/* Balanced Three-Line Editorial Headline */}
@@ -285,8 +335,8 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
                 ref={line1Ref}
                 className="block sm:whitespace-nowrap will-change-transform"
               >
-                <span className="text-[#F8C311]">YOUR</span>{' '}
-                <span className="text-white">BRAND.</span>
+                <span className="text-[#F8C311]">{heroCfg.headlineLine1Highlight}</span>{' '}
+                <span className="text-white">{heroCfg.headlineLine1Rest}</span>
               </span>
             </span>
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
@@ -294,8 +344,8 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
                 ref={line2Ref}
                 className="block sm:whitespace-nowrap will-change-transform"
               >
-                <span className="text-white">OUR</span>{' '}
-                <span className="text-[#F8C311]">STRATEGY.</span>
+                <span className="text-white">{heroCfg.headlineLine2Prefix}</span>{' '}
+                <span className="text-[#F8C311]">{heroCfg.headlineLine2Highlight}</span>
               </span>
             </span>
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
@@ -303,7 +353,7 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
                 ref={line3Ref}
                 className="block sm:whitespace-nowrap text-white will-change-transform"
               >
-                LIMITLESS POSSIBILITIES.
+                {heroCfg.headlineLine3}
               </span>
             </span>
           </h1>
@@ -312,8 +362,7 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
             ref={copyRef}
             className="mt-6 lg:mt-8 text-[16px] sm:text-[17px] leading-[1.6] text-white/85 max-w-[500px]"
           >
-            Practical branding, websites and digital marketing built to help startups
-            and growing brands stand out, earn trust and win customers.
+            {heroCfg.description}
           </p>
 
           {/* Primary Yellow CTA + Restrained Outlined Secondary CTA */}
@@ -327,18 +376,18 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
               onClick={() => onStartProject()}
               className="w-full sm:w-auto"
             >
-              Start a Project
+              {heroCfg.primaryCtaLabel}
             </BrandButton>
 
             <a
-              href="/work"
+              href={heroCfg.secondaryCtaHref || '/work'}
               onClick={(e) => {
                 e.preventDefault();
-                onNavigate('/work');
+                onNavigate(heroCfg.secondaryCtaHref || '/work');
               }}
               className="group inline-flex items-center justify-center sm:justify-start gap-2 min-h-[52px] px-6 sm:px-2 border border-white/20 sm:border-0 sm:border-b sm:border-white/35 hover:border-[#F8C311] text-[14px] font-semibold text-white hover:text-[#F8C311] transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311]"
             >
-              <span>Explore Selected Work</span>
+              <span>{heroCfg.secondaryCtaLabel}</span>
               <ArrowUpRight className="w-4 h-4 text-[#F8C311] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
             </a>
           </div>
@@ -356,7 +405,7 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
             aria-label="Agency Impact Metrics"
             className="grid grid-cols-2 sm:flex sm:flex-wrap xl:flex-nowrap items-start sm:items-center gap-y-4 gap-x-5 xl:gap-x-6 shrink-0"
           >
-            {HERO_STATS.map((stat, idx) => (
+            {heroCfg.stats.map((stat, idx) => (
               <HeroBaselineStat
                 key={stat.id}
                 stat={stat}
@@ -391,7 +440,7 @@ export function Hero({ onStartProject, onNavigate }: HeroProps) {
                             e.preventDefault();
                             onNavigate(item.href);
                           }}
-                          className={`${item.wordmarkClass} px-4 sm:px-5 hover:text-[#F8C311] transition-colors whitespace-nowrap`}
+                          className={`${MARQUEE_WORDMARK_CLASS} px-4 sm:px-5 hover:text-[#F8C311] transition-colors whitespace-nowrap`}
                         >
                           {item.name}
                         </a>

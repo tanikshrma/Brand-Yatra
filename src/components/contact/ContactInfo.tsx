@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { ArrowUpRight, Mail, MapPin, Phone, Send } from 'lucide-react';
-import { SITE_CONFIG } from '../../data/site';
+import { useCms } from '../../context/CmsContext';
 import { useStaggerReveal } from '../animations/gsapHooks';
 
 function isUnverifiedPlaceholder(value: string): boolean {
@@ -9,6 +9,7 @@ function isUnverifiedPlaceholder(value: string): boolean {
 }
 
 export function ContactInfo() {
+  const { siteConfig } = useCms();
   const stripRef = useRef<HTMLDivElement | null>(null);
 
   useStaggerReveal(stripRef, {
@@ -18,7 +19,8 @@ export function ContactInfo() {
     start: 'top 90%',
   });
 
-  const configuredSocials = Object.entries(SITE_CONFIG.socials || {}).filter(
+  const { contact, socials } = siteConfig.global;
+  const configuredSocials = Object.entries(socials || {}).filter(
     ([, url]) => typeof url === 'string' && url.trim().length > 0
   );
 
@@ -36,26 +38,26 @@ export function ContactInfo() {
           {/* EMAIL */}
           <div
             data-stagger-item
-            className="bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between"
+            className="group bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between transition-colors duration-300 hover:border-[#F8C311]/45"
           >
             <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.1]">
               <Mail
                 aria-hidden="true"
-                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0"
+                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
               />
               <span className="eyebrow-label text-[#A8A8A8]">EMAIL</span>
             </div>
 
             <div className="pt-6">
               <a
-                href={`mailto:${SITE_CONFIG.contact.email}`}
+                href={`mailto:${contact.email}`}
                 className="text-[19px] sm:text-[21px] font-medium text-white hover:text-[#F8C311] transition-colors break-words focus-visible:outline-2 focus-visible:outline-[#F8C311]"
               >
-                {SITE_CONFIG.contact.email}
+                {contact.email}
               </a>
               <span
                 aria-hidden="true"
-                className="block w-10 h-[2px] bg-[#F8C311] mt-6"
+                className="block w-10 h-[2px] bg-[#F8C311] mt-6 transition-all duration-300 ease-out group-hover:w-16"
               />
             </div>
           </div>
@@ -63,32 +65,32 @@ export function ContactInfo() {
           {/* PHONE */}
           <div
             data-stagger-item
-            className="bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between"
+            className="group bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between transition-colors duration-300 hover:border-[#F8C311]/45"
           >
             <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.1]">
               <Phone
                 aria-hidden="true"
-                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0"
+                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
               />
               <span className="eyebrow-label text-[#A8A8A8]">PHONE</span>
             </div>
 
             <div className="pt-6">
-              {isUnverifiedPlaceholder(SITE_CONFIG.contact.phone) ? (
+              {isUnverifiedPlaceholder(contact.phone) ? (
                 <p className="text-[16px] leading-[1.6] text-white/80">
                   Shared upon inquiry confirmation
                 </p>
               ) : (
                 <a
-                  href={`tel:${SITE_CONFIG.contact.phone.replace(/\s+/g, '')}`}
+                  href={`tel:${contact.phone.replace(/\s+/g, '')}`}
                   className="text-[19px] sm:text-[21px] font-medium text-white hover:text-[#F8C311] transition-colors tabular-nums"
                 >
-                  {SITE_CONFIG.contact.phone}
+                  {contact.phone}
                 </a>
               )}
               <span
                 aria-hidden="true"
-                className="block w-10 h-[2px] bg-[#F8C311] mt-6"
+                className="block w-10 h-[2px] bg-[#F8C311] mt-6 transition-all duration-300 ease-out group-hover:w-16"
               />
             </div>
           </div>
@@ -96,25 +98,25 @@ export function ContactInfo() {
           {/* LOCATION */}
           <div
             data-stagger-item
-            className="bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between"
+            className="group bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between transition-colors duration-300 hover:border-[#F8C311]/45"
           >
             <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.1]">
               <MapPin
                 aria-hidden="true"
-                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0"
+                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
               />
               <span className="eyebrow-label text-[#A8A8A8]">LOCATION</span>
             </div>
 
             <div className="pt-6">
               <p className="text-[16.5px] leading-[1.6] text-white/85">
-                {isUnverifiedPlaceholder(SITE_CONFIG.contact.location)
+                {isUnverifiedPlaceholder(contact.location)
                   ? 'India · Supporting Local & Online Businesses'
-                  : SITE_CONFIG.contact.location}
+                  : contact.location}
               </p>
               <span
                 aria-hidden="true"
-                className="block w-10 h-[2px] bg-[#F8C311] mt-6"
+                className="block w-10 h-[2px] bg-[#F8C311] mt-6 transition-all duration-300 ease-out group-hover:w-16"
               />
             </div>
           </div>
@@ -122,12 +124,12 @@ export function ContactInfo() {
           {/* CONNECT */}
           <div
             data-stagger-item
-            className="bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between"
+            className="group bg-[#0D0D0D] border border-white/[0.1] p-7 sm:p-9 flex flex-col justify-between transition-colors duration-300 hover:border-[#F8C311]/45"
           >
             <div className="flex items-center justify-between gap-4 pb-5 border-b border-white/[0.1]">
               <Send
                 aria-hidden="true"
-                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0"
+                className="w-6 h-6 sm:w-7 sm:h-7 text-[#F8C311] stroke-[1.65] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
               />
               <span className="eyebrow-label text-[#A8A8A8]">CONNECT</span>
             </div>
@@ -150,7 +152,7 @@ export function ContactInfo() {
                 </div>
               ) : (
                 <a
-                  href={`mailto:${SITE_CONFIG.contact.email}`}
+                  href={`mailto:${contact.email}`}
                   className="inline-flex items-center gap-1.5 text-[17px] font-medium text-white hover:text-[#F8C311] transition-colors"
                 >
                   <span>Direct Studio Inbox</span>
@@ -159,7 +161,7 @@ export function ContactInfo() {
               )}
               <span
                 aria-hidden="true"
-                className="block w-10 h-[2px] bg-[#F8C311] mt-6"
+                className="block w-10 h-[2px] bg-[#F8C311] mt-6 transition-all duration-300 ease-out group-hover:w-16"
               />
             </div>
           </div>

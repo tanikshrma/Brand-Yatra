@@ -53,12 +53,14 @@ export function ProjectFilters({
                       ({String(count).padStart(2, '0')})
                     </span>
 
-                    {isActive && (
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -bottom-[1px] left-0 h-[1.5px] w-full bg-[#F8C311]"
-                      />
-                    )}
+                    <span
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute -bottom-[1px] left-0 h-[1.5px] w-full origin-left transition-transform duration-300 ease-out ${
+                        isActive
+                          ? 'bg-[#F8C311] scale-x-100'
+                          : 'bg-white/40 scale-x-0 group-hover:scale-x-100'
+                      }`}
+                    />
                   </button>
 
                   {index < PORTFOLIO_FILTERS.length - 1 && (

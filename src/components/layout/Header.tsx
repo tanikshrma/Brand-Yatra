@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ChevronDown, Menu, X } from 'lucide-react';
 import { BrandLogo } from '../ui/BrandLogo';
 import { BrandButton } from '../ui/BrandButton';
-import { NAV_ITEMS, SITE_CONFIG } from '../../data/site';
+import { useCms } from '../../context/CmsContext';
 import { AppRoute } from '../../data/services';
 import { useSmoothScroll } from '../animations/SmoothScrollProvider';
 import { ServicesMegaMenu } from './ServicesMegaMenu';
 import { MobileNavigation } from './MobileNavigation';
+
+gsap.registerPlugin(ScrollTrigger);
 
 interface HeaderProps {
   currentPath: AppRoute;
@@ -22,6 +26,7 @@ export function Header({
   onStartProject,
 }: HeaderProps) {
   const headerRef = useRef<HTMLElement | null>(null);
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
   const servicesItemWrapRef = useRef<HTMLDivElement | null>(null);
   const servicesTriggerRef = useRef<HTMLButtonElement | null>(null);
   const firstMegaLinkRef = useRef<HTMLAnchorElement | null>(null);
@@ -31,6 +36,8 @@ export function Header({
   const [servicesOpen, setServicesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const { siteConfig } = useCms();
+  const navItems = siteConfig.navigation.headerItems;
   const { scrollTo, stopScroll, startScroll } = useSmoothScroll();
 
   const clearHoverCloseTimer = () => {
@@ -74,6 +81,35 @@ export function Header({
     onScroll();
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
+
+  /* GSAP ScrollTrigger smooth document reading/scroll progress hairline */
+  useEffect(() => {
+    const bar = progressBarRef.current;
+    if (!bar) return;
+
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+
+    const ctx = gsap.context(() => {
+      gsap.fromTo(
+        bar,
+        { scaleX: 0 },
+        {
+          scaleX: 1,
+          ease: 'none',
+          scrollTrigger: {
+            trigger: document.documentElement,
+            start: 'top top',
+            end: 'bottom bottom',
+            scrub: 0.25,
+            invalidateOnRefresh: true,
+          },
+        }
+      );
+    });
+
+    return () => ctx.revert();
+  }, [currentPath]);
 
   /* Close mega menu & mobile overlay on Escape or outside click */
   useEffect(() => {
@@ -212,7 +248,7 @@ export function Header({
             aria-label="Primary Navigation"
             className="hidden lg:flex items-center h-full gap-7 xl:gap-9"
           >
-            {NAV_ITEMS.map((item) => {
+            {navItems.map((item) => {
               if (item.hasDropdown) {
                 const isHighlighted = isServicesRoute;
 
@@ -272,6 +308,14 @@ export function Header({
                               : 'text-white/50 group-hover:text-[#F8C311]'
                         }`}
                       />
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute bottom-[22px] left-0 right-0 h-[1.5px] bg-[#F8C311] origin-left transition-transform duration-300 ease-out ${
+                          isHighlighted || servicesOpen
+                            ? 'scale-x-100'
+                            : 'scale-x-0 group-hover:scale-x-100'
+                        }`}
+                      />
                     </button>
 
                     <ServicesMegaMenu
@@ -322,11 +366,17 @@ export function Header({
                     handleNavClick(item.label, item.href);
                   }}
                   aria-current={isActive ? 'page' : undefined}
-                  className={`relative h-full inline-flex items-center text-[13.5px] font-normal no-underline transition-colors duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311] ${
+                  className={`group relative h-full inline-flex items-center text-[13.5px] font-normal no-underline transition-colors duration-200 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311] ${
                     isActive ? 'text-[#F8C311]' : 'text-[#A8A8A8] hover:text-white'
                   }`}
                 >
-                  {item.label}
+                  <span>{item.label}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute bottom-[22px] left-0 right-0 h-[1.5px] bg-[#F8C311] origin-left transition-transform duration-300 ease-out ${
+                      isActive ? 'scale-x-100' : 'scale-x-0 group-hover:scale-x-100'
+                    }`}
+                  />
                 </a>
               );
             })}
@@ -345,7 +395,7 @@ export function Header({
                   onStartProject();
                 }}
               >
-                {SITE_CONFIG.headerCta}
+                {siteConfig.global.headerCta}
               </BrandButton>
             </div>
 
@@ -368,6 +418,17 @@ export function Header({
               )}
             </button>
           </div>
+        </div>
+
+        {/* Sleek GSAP-Scrubbed Scroll Progress Hairline */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-0 left-0 right-0 h-[1.5px] overflow-hidden"
+        >
+          <div
+            ref={progressBarRef}
+            className="w-full h-full bg-[#F8C311] origin-left scale-x-0 will-change-transform"
+          />
         </div>
       </header>
 

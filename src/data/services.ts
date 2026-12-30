@@ -38,7 +38,7 @@ export interface ServiceFAQItem {
 }
 
 export interface ServicePageData {
-  slug: ServiceSlug;
+  slug: ServiceSlug | (string & {});
   number: string;
   title: string;
   navigationLabel: string;
@@ -1757,7 +1757,7 @@ export const SERVICES_LIST: ServicePageData[] = [
 
 export const SERVICE_BY_SLUG: Record<ServiceSlug, ServicePageData> = SERVICES_LIST.reduce(
   (acc, item) => {
-    acc[item.slug] = item;
+    acc[item.slug as ServiceSlug] = item;
     return acc;
   },
   {} as Record<ServiceSlug, ServicePageData>
@@ -1767,6 +1767,6 @@ export function getServiceBySlug(slug: string): ServicePageData | undefined {
   return (SERVICE_BY_SLUG as Record<string, ServicePageData | undefined>)[slug];
 }
 
-export function getServiceHref(slug: ServiceSlug): string {
+export function getServiceHref(slug: ServiceSlug | (string & {})): string {
   return `/services/${slug}`;
 }

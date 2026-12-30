@@ -9,6 +9,7 @@ import {
 import { ResilientImage } from '../ui/ResilientImage';
 import {
   useGSAPReveal,
+  useImageReveal,
   useParallax,
   useTextReveal,
 } from '../animations/gsapHooks';
@@ -19,13 +20,13 @@ interface FeaturedArticleProps {
 }
 
 export function FeaturedArticle({ article, onNavigate }: FeaturedArticleProps) {
-  const sectionHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const imageWrapRef = useRef<HTMLDivElement | null>(null);
   const imageParallaxRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(sectionHeadingRef, { stagger: 0.08, duration: 0.82 });
-  useGSAPReveal(imageWrapRef, { clipReveal: true, start: 'top 84%' });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.82 });
+  useImageReveal(imageWrapRef, { start: 'top 86%' });
   useParallax(imageParallaxRef, { yPercent: -5 });
   useGSAPReveal(contentRef, { y: 20, duration: 0.8, delay: 0.1 });
 
@@ -39,12 +40,15 @@ export function FeaturedArticle({ article, onNavigate }: FeaturedArticleProps) {
       className="bg-[#F6F5F2] text-[#0D0D0D] pt-20 sm:pt-24 lg:pt-32 pb-16 sm:pb-20 lg:pb-28 scroll-mt-20"
     >
       <div className="by-container">
-        <div className="mb-12 lg:mb-16">
-          <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
+        <div ref={headerRef} className="mb-12 lg:mb-16">
+          <span
+            data-reveal-eyebrow
+            className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+          >
             EDITOR&apos;S PICK
           </span>
 
-          <h2 ref={sectionHeadingRef} className="heading-section text-[#0D0D0D]">
+          <h2 className="heading-section text-[#0D0D0D]">
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-reveal-line className="block">
                 A closer look at

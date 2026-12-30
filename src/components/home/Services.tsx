@@ -2,9 +2,10 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowUpRight } from 'lucide-react';
-import { AppRoute, SERVICES_LIST, getServiceHref } from '../../data/services';
+import { AppRoute, getServiceHref } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
 import { ResilientImage } from '../ui/ResilientImage';
-import { useTextReveal } from '../animations/gsapHooks';
+import { useGSAPReveal, useTextReveal } from '../animations/gsapHooks';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -16,17 +17,23 @@ interface ServicesProps {
 }
 
 export function Services({ onNavigate }: ServicesProps) {
+  const { siteConfig, services } = useCms();
+  const servicesCfg = siteConfig.homepage.servicesSection;
   const headerRef = useRef<HTMLDivElement | null>(null);
+  const introRef = useRef<HTMLDivElement | null>(null);
   const pinStageRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const progressFillRef = useRef<HTMLDivElement | null>(null);
 
   useTextReveal(headerRef, { stagger: 0.08, duration: 0.8 });
+  useGSAPReveal(introRef, { y: 16, duration: 0.72, delay: 0.08 });
 
   useIsomorphicLayoutEffect(() => {
     const pinStage = pinStageRef.current;
     const viewport = viewportRef.current;
     const track = trackRef.current;
+    const progressFill = progressFillRef.current;
 
     if (!pinStage || !viewport || !track) return;
 
@@ -53,6 +60,43 @@ export function Services({ onNavigate }: ServicesProps) {
           },
         });
 
+        let progressTween: gsap.core.Tween | null = null;
+        if (progressFill) {
+          progressTween = gsap.fromTo(
+            progressFill,
+            { scaleX: 0 },
+            {
+              scaleX: 1,
+              ease: 'none',
+              scrollTrigger: {
+                trigger: pinStage,
+                start: 'top top',
+                end: () =>
+                  `+=${Math.max(Math.round(getScrollDistance() * 0.82), 2000)}`,
+                scrub: 0.4,
+                invalidateOnRefresh: true,
+              },
+            }
+          );
+        }
+
+        const revealTween = gsap.fromTo(
+          viewport,
+          { opacity: 0, y: 20 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.78,
+            ease: 'power3.out',
+            clearProps: 'transform',
+            scrollTrigger: {
+              trigger: pinStage,
+              start: 'top 90%',
+              toggleActions: 'play none none reverse',
+            },
+          }
+        );
+
         const refreshRaf = window.requestAnimationFrame(() => {
           ScrollTrigger.refresh();
         });
@@ -60,7 +104,35 @@ export function Services({ onNavigate }: ServicesProps) {
         return () => {
           window.cancelAnimationFrame(refreshRaf);
           tween.kill();
+          progressTween?.kill();
+          revealTween.kill();
           gsap.set(track, { clearProps: 'transform' });
+        };
+      }
+    );
+
+    mm.add(
+      '(max-width: 767px) and (prefers-reduced-motion: no-preference)',
+      () => {
+        const mobileTween = gsap.fromTo(
+          viewport,
+          { opacity: 0, y: 18 },
+          {
+            opacity: 1,
+            y: 0,
+            duration: 0.72,
+            ease: 'power3.out',
+            clearProps: 'transform',
+            scrollTrigger: {
+              trigger: viewport,
+              start: 'top 90%',
+              toggleActions: 'play none none reverse',
+            },
+          }
+        );
+
+        return () => {
+          mobileTween.kill();
         };
       }
     );
@@ -68,7 +140,7 @@ export function Services({ onNavigate }: ServicesProps) {
     return () => {
       mm.revert();
     };
-  }, []);
+  }, [services.length]);
 
   return (
     <section
@@ -80,29 +152,31 @@ export function Services({ onNavigate }: ServicesProps) {
       <div className="by-container mb-8 md:mb-4">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-12 lg:items-end">
           <div ref={headerRef} className="lg:col-span-7">
-            <span className="eyebrow-label text-[#A8A8A8] block mb-4">
-              WHAT WE DO
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#A8A8A8] block mb-4"
+            >
+              {servicesCfg.eyebrow}
             </span>
 
             <h2 className="heading-section text-white">
               <span className="block overflow-hidden py-[0.04em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  Everything your business needs.
+                  {servicesCfg.headingLine1}
                 </span>
               </span>
               <span className="block overflow-hidden py-[0.04em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  All under <span className="text-[#F8C311]">one roof.</span>
+                  {servicesCfg.headingLine2Prefix}{' '}
+                  <span className="text-[#F8C311]">{servicesCfg.headingLine2Highlight}</span>
                 </span>
               </span>
             </h2>
           </div>
 
-          <div className="lg:col-span-5 flex lg:justify-end">
+          <div ref={introRef} className="lg:col-span-5 flex lg:justify-end">
             <p className="text-[15.5px] sm:text-[16.5px] leading-[1.6] text-[#A8A8A8] max-w-[430px] lg:text-right">
-              Clear, results-focused services tailored for startups and
-              ambitious brands—from brand identity and web builds to
-              performance marketing.
+              {servicesCfg.intro}
             </p>
           </div>
         </div>
@@ -122,7 +196,7 @@ export function Services({ onNavigate }: ServicesProps) {
             ref={trackRef}
             className="flex flex-nowrap gap-5 md:gap-6 lg:gap-7 w-max pl-5 md:pl-9 lg:pl-[max(64px,calc((100vw-1360px)/2+64px))] pr-5 md:pr-9 lg:pr-12 will-change-transform"
           >
-            {SERVICES_LIST.map((service) => {
+            {services.map((service) => {
               const href = getServiceHref(service.slug);
 
               return (
@@ -130,6 +204,12 @@ export function Services({ onNavigate }: ServicesProps) {
                   key={service.slug}
                   className="group relative shrink-0 snap-start w-[84vw] max-w-[420px] md:max-w-none md:w-[calc((100vw_-_84px)_/_2.5)] lg:w-[calc((100vw_-_max(64px,_((100vw_-_1360px)_/_2)_+_64px)_-_56px)_/_2.5)] bg-[#171717] border border-white/[0.08] flex flex-col overflow-hidden transition-colors duration-300 hover:bg-[#1C1C1C] hover:border-white/[0.16]"
                 >
+                  {/* Signature Yellow Top Accent Sweep on Hover */}
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute top-0 inset-x-0 z-20 h-[2px] bg-[#F8C311] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
+                  />
+
                   <a
                     href={href}
                     data-cursor="link"
@@ -167,6 +247,20 @@ export function Services({ onNavigate }: ServicesProps) {
                 </article>
               );
             })}
+          </div>
+        </div>
+
+        {/* Desktop Scroll-Scrubbed Track Progress Indicator */}
+        <div
+          aria-hidden="true"
+          className="hidden md:block by-container mt-5"
+        >
+          <div className="h-[2px] w-full bg-white/[0.08] overflow-hidden">
+            <div
+              ref={progressFillRef}
+              className="h-full w-full bg-[#F8C311] origin-left will-change-transform"
+              style={{ transform: 'scaleX(0)' }}
+            />
           </div>
         </div>
       </div>

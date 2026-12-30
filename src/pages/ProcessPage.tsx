@@ -10,8 +10,8 @@ import {
   Search,
   TrendingUp,
 } from 'lucide-react';
-import { AppRoute, SERVICES_LIST, getServiceHref } from '../data/services';
-import { PROCESS_STEPS } from '../data/site';
+import { AppRoute, getServiceHref } from '../data/services';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useGlobalInteractions } from '../components/ui/GlobalInteractions';
 import {
@@ -28,90 +28,16 @@ interface ProcessPageProps {
   onStartProject: (preselectedService?: string) => void;
 }
 
-const PROCESS_PHASES_DETAIL = [
-  {
-    number: '01',
-    title: 'Discover',
-    subtitle: 'Your business, customers & goals',
-    summary:
-      'A quick discovery call to understand your offer, local audience, budget and what matters most right now.',
-    Icon: Search,
-    deliverables: [
-      '1-on-1 founder discovery call',
-      'Audience & local competitor check',
-      'Website & social channel audit',
-      'Clear scope, timeline & pricing',
-    ],
-  },
-  {
-    number: '02',
-    title: 'Strategize',
-    subtitle: 'Simple roadmap, zero guesswork',
-    summary:
-      'We pick the right brand direction, website pages and ad channels so every rupee goes where it counts.',
-    Icon: Compass,
-    deliverables: [
-      'Brand messaging & positioning',
-      'Clean website page plan',
-      'SEO, Google Ads & Meta Ads plan',
-      'Lead & call tracking setup',
-    ],
-  },
-  {
-    number: '03',
-    title: 'Create',
-    subtitle: 'Design, build & launch cleanly',
-    summary:
-      'We craft your logo, mobile-ready website and ad creatives with fast feedback rounds and zero delays.',
-    Icon: PenTool,
-    deliverables: [
-      'Logo, brand kit & social templates',
-      'Fast, mobile-friendly website',
-      'Ad creatives, copy & short reels',
-      'Full mobile & speed testing',
-    ],
-  },
-  {
-    number: '04',
-    title: 'Grow',
-    subtitle: 'Track leads & keep improving',
-    summary:
-      'After launch, we track calls, WhatsApp clicks and form leads — refining campaigns for steady growth.',
-    Icon: TrendingUp,
-    deliverables: [
-      'Smooth launch & handover',
-      'Verified lead & call tracking',
-      'Weekly ad & landing page tweaks',
-      'Simple monthly growth reports',
-    ],
-  },
-];
-
-const COLLABORATION_STANDARDS = [
-  {
-    number: '01',
-    title: 'Direct Founder Communication',
-    description:
-      'Talk directly with the team doing the work — quick replies, plain language and zero agency runaround.',
-    Icon: MessageSquare,
-  },
-  {
-    number: '02',
-    title: 'Clear Milestones & Budgets',
-    description:
-      'Upfront pricing, clear weekly checkpoints and realistic timelines so you always know what comes next.',
-    Icon: CalendarCheck,
-  },
-  {
-    number: '03',
-    title: 'Everything Under One Roof',
-    description:
-      'Branding, website, social media and ads work together cleanly — no juggling three different freelancers.',
-    Icon: Layers,
-  },
-];
+const PHASE_ICONS = [Search, Compass, PenTool, TrendingUp];
+const STANDARD_ICONS = [MessageSquare, CalendarCheck, Layers];
 
 export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
+  const { siteConfig, services } = useCms();
+  const processCfg = siteConfig.process;
+  const publishedServices = useMemo(
+    () => services.filter((s) => s.status === 'published'),
+    [services]
+  );
   const { isHeroReady } = useGlobalInteractions();
   const heroSectionRef = useRef<HTMLElement | null>(null);
   const eyebrowRef = useRef<HTMLSpanElement | null>(null);
@@ -121,19 +47,25 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
   const heroCopyRef = useRef<HTMLParagraphElement | null>(null);
   const heroDividerRef = useRef<HTMLDivElement | null>(null);
 
-  const phasesHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const phasesHeaderRef = useRef<HTMLDivElement | null>(null);
+  const phasesIntroRef = useRef<HTMLParagraphElement | null>(null);
   const phasesListRef = useRef<HTMLDivElement | null>(null);
-  const standardsHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const standardsHeaderRef = useRef<HTMLDivElement | null>(null);
   const standardsGridRef = useRef<HTMLDivElement | null>(null);
-  const closingCtaRef = useRef<HTMLDivElement | null>(null);
+  const capabilitiesRef = useRef<HTMLDivElement | null>(null);
+  const closingCtaHeaderRef = useRef<HTMLDivElement | null>(null);
+  const closingCtaActionsRef = useRef<HTMLDivElement | null>(null);
 
   const heroTlRef = useRef<gsap.core.Timeline | null>(null);
 
-  useTextReveal(phasesHeadingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(phasesHeaderRef, { stagger: 0.08, duration: 0.8 });
+  useGSAPReveal(phasesIntroRef, { y: 16, duration: 0.72, delay: 0.08 });
   useStaggerReveal(phasesListRef, { y: 24, stagger: 0.1, duration: 0.82 });
-  useTextReveal(standardsHeadingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(standardsHeaderRef, { stagger: 0.08, duration: 0.8 });
   useStaggerReveal(standardsGridRef, { y: 22, stagger: 0.09, duration: 0.8 });
-  useGSAPReveal(closingCtaRef, { y: 22, duration: 0.85, start: 'top 88%' });
+  useGSAPReveal(capabilitiesRef, { y: 20, duration: 0.75, start: 'top 90%' });
+  useTextReveal(closingCtaHeaderRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(closingCtaActionsRef, { y: 18, duration: 0.75, delay: 0.12, start: 'top 95%' });
 
   useIsomorphicLayoutEffect(() => {
     const hero = heroSectionRef.current;
@@ -213,17 +145,17 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
     const howToSchema = {
       '@context': 'https://schema.org',
       '@type': 'HowTo',
-      name: 'How Brand Yatra Delivers Branding, Web & Marketing Engagements',
-      step: PROCESS_STEPS.map((step, idx) => ({
+      name: `How ${siteConfig.global.brandName} Delivers Branding, Web & Marketing Engagements`,
+      step: processCfg.phases.map((step, idx) => ({
         '@type': 'HowToStep',
         position: idx + 1,
         name: step.title,
-        text: step.description,
+        text: step.summary,
       })),
     };
 
     return JSON.stringify([breadcrumbSchema, howToSchema]);
-  }, []);
+  }, [processCfg.phases, siteConfig.global.brandName]);
 
   return (
     <div className="bg-[#0D0D0D] text-white">
@@ -245,7 +177,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
             ref={eyebrowRef}
             className="eyebrow-label text-[#A8A8A8] block mb-5"
           >
-            HOW WE WORK
+            {processCfg.heroEyebrow}
           </span>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
@@ -253,17 +185,17 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
               <h1 className="font-heading text-[54px] sm:text-[78px] lg:text-[104px] leading-[0.91] tracking-[0.012em] uppercase text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span ref={line1Ref} className="block will-change-transform">
-                    CLEAR THINKING.
+                    {processCfg.heroLines[0]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span ref={line2Ref} className="block will-change-transform">
-                    DISCIPLINED <span className="text-[#F8C311]">CRAFT.</span>
+                    {processCfg.heroLines[1]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span ref={line3Ref} className="block will-change-transform">
-                    MEASURABLE GROWTH.
+                    {processCfg.heroLines[2]}
                   </span>
                 </span>
               </h1>
@@ -274,8 +206,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
                 ref={heroCopyRef}
                 className="text-[16px] sm:text-[17px] leading-[1.6] text-[#A8A8A8] max-w-[390px]"
               >
-                A simple four-step process built for busy founders — clear milestones, zero agency
-                confusion.
+                {processCfg.heroDescription}
               </p>
             </div>
           </div>
@@ -297,28 +228,33 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 lg:items-end pb-10 lg:pb-14 border-b border-[#0D0D0D]/12">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-                FOUR STAGES OF EXECUTION
+            <div ref={phasesHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {processCfg.phasesEyebrow}
               </span>
-              <h2 ref={phasesHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
-                    From first conversation
+                    {processCfg.phasesHeadingLines[0]}
                   </span>
                 </span>
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block text-[#0D0D0D]/75">
-                    to lasting momentum.
+                    {processCfg.phasesHeadingLines[1]}
                   </span>
                 </span>
               </h2>
             </div>
 
             <div className="lg:col-span-5">
-              <p className="text-[16px] sm:text-[17px] leading-[1.66] text-[#0D0D0D]/70 max-w-[440px] lg:ml-auto">
-                Start with a single service or a complete launch — every step stays simple,
-                transparent and focused on growth.
+              <p
+                ref={phasesIntroRef}
+                className="text-[16px] sm:text-[17px] leading-[1.66] text-[#0D0D0D]/70 max-w-[440px] lg:ml-auto"
+              >
+                {processCfg.phasesIntro}
               </p>
             </div>
           </div>
@@ -327,23 +263,23 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
             ref={phasesListRef}
             className="mt-10 lg:mt-14 grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8"
           >
-            {PROCESS_PHASES_DETAIL.map((phase) => {
-              const Icon = phase.Icon;
+            {processCfg.phases.map((phase, idx) => {
+              const Icon = PHASE_ICONS[idx % PHASE_ICONS.length];
               return (
                 <article
                   key={phase.number}
                   data-stagger-item
-                  className="relative bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 flex flex-col justify-between"
+                  className="group relative bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 flex flex-col justify-between transition-[border-color,box-shadow] duration-300 hover:border-[#0D0D0D]/35 hover:shadow-[0_18px_40px_-24px_rgba(13,13,13,0.18)]"
                 >
                   <div className="flex items-center justify-between gap-6 pb-6 border-b border-[#0D0D0D]/10">
                     <Icon
                       aria-hidden="true"
-                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0"
+                      className="w-8 h-8 sm:w-9 sm:h-9 text-[#F8C311] stroke-[1.8] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
                     />
 
                     <span
                       aria-hidden="true"
-                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] select-none"
+                      className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] transition-colors duration-300 group-hover:text-[#0D0D0D]/[0.18] select-none"
                     >
                       {phase.number}
                     </span>
@@ -354,7 +290,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
                       {phase.subtitle}
                     </span>
 
-                    <h3 className="font-heading text-[40px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5">
+                    <h3 className="font-heading text-[40px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5 transition-transform duration-300 ease-out group-hover:translate-x-1">
                       {phase.title}
                     </h3>
 
@@ -385,7 +321,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
                     <div className="mt-auto pt-7">
                       <span
                         aria-hidden="true"
-                        className="block w-12 h-[2px] bg-[#F8C311]"
+                        className="block w-12 h-[2px] bg-[#F8C311] transition-all duration-300 ease-out group-hover:w-20"
                       />
                     </div>
                   </div>
@@ -404,19 +340,22 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
         className="bg-[#0D0D0D] text-white by-section-spacing"
       >
         <div className="by-container">
-          <div className="max-w-[720px] mb-14 lg:mb-20">
-            <span className="eyebrow-label text-[#A8A8A8] block mb-5">
-              WORKING TOGETHER
+          <div ref={standardsHeaderRef} className="max-w-[720px] mb-14 lg:mb-20">
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#A8A8A8] block mb-5"
+            >
+              {processCfg.standardsEyebrow}
             </span>
-            <h2 ref={standardsHeadingRef} className="heading-section text-white">
+            <h2 className="heading-section text-white">
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  Built for clarity, speed
+                  {processCfg.standardsHeadingLine1}
                 </span>
               </span>
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
-                  and <span className="text-[#F8C311]">accountability.</span>
+                  {processCfg.standardsHeadingLine2Prefix} <span className="text-[#F8C311]">{processCfg.standardsHeadingLine2Highlight}</span>
                 </span>
               </span>
             </h2>
@@ -426,50 +365,53 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
             ref={standardsGridRef}
             className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8"
           >
-            {COLLABORATION_STANDARDS.map(({ number, title, description, Icon }) => (
-              <div
-                key={number}
-                data-stagger-item
-                className="bg-[#171717] border border-white/[0.1] p-8 sm:p-9 flex flex-col justify-between"
-              >
-                <div className="flex items-center justify-between gap-4 pb-6 border-b border-white/[0.1]">
-                  <Icon
-                    aria-hidden="true"
-                    className="w-7 h-7 sm:w-8 sm:h-8 text-[#F8C311] stroke-[1.6] shrink-0"
-                  />
-                  <span
-                    aria-hidden="true"
-                    className="font-heading text-[52px] leading-[0.8] tracking-[0.01em] text-white/[0.09] tabular-nums select-none"
-                  >
-                    {number}
-                  </span>
-                </div>
-
-                <div className="pt-6 flex-1 flex flex-col">
-                  <h3 className="font-heading text-[30px] sm:text-[34px] leading-[1.02] tracking-[0.02em] uppercase text-white">
-                    {title}
-                  </h3>
-                  <p className="mt-3 text-[15px] leading-[1.64] text-[#A8A8A8]">
-                    {description}
-                  </p>
-                  <div className="mt-auto pt-6">
+            {processCfg.standards.map(({ number, title, description }, idx) => {
+              const Icon = STANDARD_ICONS[idx % STANDARD_ICONS.length];
+              return (
+                <div
+                  key={number}
+                  data-stagger-item
+                  className="group bg-[#171717] border border-white/[0.1] p-8 sm:p-9 flex flex-col justify-between transition-[border-color] duration-300 hover:border-[#F8C311]/45"
+                >
+                  <div className="flex items-center justify-between gap-4 pb-6 border-b border-white/[0.1]">
+                    <Icon
+                      aria-hidden="true"
+                      className="w-7 h-7 sm:w-8 sm:h-8 text-[#F8C311] stroke-[1.6] shrink-0 transition-transform duration-300 ease-out group-hover:scale-110"
+                    />
                     <span
                       aria-hidden="true"
-                      className="block w-10 h-[2px] bg-[#F8C311]"
-                    />
+                      className="font-heading text-[52px] leading-[0.8] tracking-[0.01em] text-white/[0.09] tabular-nums transition-colors duration-300 group-hover:text-white/[0.18] select-none"
+                    >
+                      {number}
+                    </span>
+                  </div>
+
+                  <div className="pt-6 flex-1 flex flex-col">
+                    <h3 className="font-heading text-[30px] sm:text-[34px] leading-[1.02] tracking-[0.02em] uppercase text-white transition-transform duration-300 ease-out group-hover:translate-x-1">
+                      {title}
+                    </h3>
+                    <p className="mt-3 text-[15px] leading-[1.64] text-[#A8A8A8]">
+                      {description}
+                    </p>
+                    <div className="mt-auto pt-6">
+                      <span
+                        aria-hidden="true"
+                        className="block w-10 h-[2px] bg-[#F8C311] transition-all duration-300 ease-out group-hover:w-16"
+                      />
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
-          {/* Direct Links to All 12 Capabilities */}
-          <div className="mt-20 pt-12 border-t border-white/[0.08]">
+          {/* Direct Links to Published Capabilities */}
+          <div ref={capabilitiesRef} className="mt-20 pt-12 border-t border-white/[0.08]">
             <span className="eyebrow-label text-[#A8A8A8] block mb-6">
               EXPLORE DEDICATED CAPABILITIES
             </span>
             <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-x-6 sm:gap-x-8 gap-y-3.5 sm:gap-y-4">
-              {SERVICES_LIST.map((service) => {
+              {publishedServices.map((service) => {
                 const href = getServiceHref(service.slug);
                 return (
                   <a
@@ -499,20 +441,33 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={closingCtaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
-            <div className="lg:col-span-7">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-                START YOUR JOURNEY
+            <div ref={closingCtaHeaderRef} className="lg:col-span-7">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
+                {processCfg.ctaEyebrow}
               </span>
               <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                READY TO PUT A CLEAR
-                <br />
-                PROCESS IN MOTION?
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {processCfg.ctaHeadingLines[0]}
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    {processCfg.ctaHeadingLines[1]}
+                  </span>
+                </span>
               </h2>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:justify-end sm:items-center gap-6">
+            <div
+              ref={closingCtaActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:justify-end sm:items-center gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"

@@ -1,9 +1,6 @@
 import { useRef } from 'react';
-import {
-  ClientRecord,
-  getClientShortlist,
-  getFeaturedClients,
-} from '../../data/clients';
+import { ClientRecord } from '../../data/clients';
+import { useCms } from '../../context/CmsContext';
 import {
   useGSAPReveal,
   useStaggerReveal,
@@ -63,17 +60,20 @@ function ClientWordmark({ client }: { client: ClientRecord }) {
  * on a uniform light canvas.
  */
 export function SelectedClients() {
-  const verifiedClients = getFeaturedClients();
+  const { siteConfig, clients } = useCms();
+  const clientsCfg = siteConfig.homepage.clients;
+  const publishedClients = clients.filter((c) => c.status === 'published');
+  const verifiedClients = publishedClients.filter(
+    (c) => c.verified && c.featured
+  );
   const isPrivatePreview = verifiedClients.length === 0;
-  const displayedClients = isPrivatePreview
-    ? getClientShortlist()
-    : verifiedClients;
+  const displayedClients = isPrivatePreview ? publishedClients : verifiedClients;
 
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const introRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.78, start: 'top 92%' });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.78, start: 'top 92%' });
   useGSAPReveal(introRef, { y: 16, duration: 0.72, delay: 0.06, start: 'top 92%' });
   useStaggerReveal(gridRef, {
     y: 16,
@@ -129,20 +129,22 @@ export function SelectedClients() {
       <div className="by-container">
         {/* 12-Column Editorial Light Header */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 lg:items-end mb-12 lg:mb-16">
-          <div className="lg:col-span-8">
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
-              TRUSTED PARTNERSHIPS
+          <div ref={headerRef} className="lg:col-span-8">
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+            >
+              {clientsCfg.eyebrow}
             </span>
 
             <h2
               id="selected-clients-heading"
-              ref={headingRef}
               className="heading-section text-[#0D0D0D]"
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block sm:whitespace-nowrap">
-                  Brands we&apos;ve{' '}
-                  <span className="text-[#0D0D0D]/75">worked with.</span>
+                  {clientsCfg.headingPrefix}{' '}
+                  <span className="text-[#0D0D0D]/75">{clientsCfg.headingMuted}</span>
                 </span>
               </span>
             </h2>
@@ -150,9 +152,7 @@ export function SelectedClients() {
 
           <div ref={introRef} className="lg:col-span-4 lg:pl-4">
             <p className="text-[16px] sm:text-[17px] leading-[1.64] text-[#0D0D0D]/70 max-w-[440px] lg:ml-auto">
-              From neighborhood cafes and bespoke ateliers to healthcare clinics
-              and industrial manufacturers—we help ambitious brands look sharper
-              and grow faster.
+              {clientsCfg.intro}
             </p>
           </div>
         </div>
@@ -168,10 +168,10 @@ export function SelectedClients() {
               data-stagger-item
               className="group relative border-r border-b border-[#0D0D0D]/10 bg-white transition-colors duration-200 hover:bg-[#FAF9F5]"
             >
-              {/* Crisp Top Accent Highlight On Hover (No Bottom Underline) */}
+              {/* Crisp Top Accent Highlight Sweep On Hover */}
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute top-0 inset-x-0 h-[2px] bg-[#F8C311] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                className="pointer-events-none absolute top-0 inset-x-0 h-[2px] bg-[#F8C311] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
               />
 
               <div className="flex flex-col items-center justify-center px-5 py-7 sm:px-7 sm:py-9 lg:px-8 lg:py-10 h-full">

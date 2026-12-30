@@ -1,5 +1,6 @@
 import { RefObject, useId } from 'react';
-import { PortfolioProject, getProjectClient } from '../../data/projects';
+import { PortfolioProject } from '../../data/projects';
+import { useCms } from '../../context/CmsContext';
 import { ResilientImage } from '../ui/ResilientImage';
 
 interface ProjectCoverVisualProps {
@@ -39,7 +40,10 @@ export function ProjectCoverVisual({
   imageClassName,
   interactiveHover = true,
 }: ProjectCoverVisualProps) {
-  const client = getProjectClient(project);
+  const { clients } = useCms();
+  const client = project.clientId
+    ? clients.find((c) => c.id === project.clientId)
+    : undefined;
   const rawId = useId();
   const filterId = `project-white-ink-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
 

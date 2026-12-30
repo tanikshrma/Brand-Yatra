@@ -40,26 +40,26 @@ export function ArticleGrid({
       if (reduced) return;
 
       const ctx = gsap.context(() => {
-        const cards = grid.querySelectorAll('[data-insight-card]');
-        if (cards.length) {
+        const cards = Array.from(grid.querySelectorAll<HTMLElement>('[data-insight-card]'));
+        cards.forEach((card, index) => {
           gsap.fromTo(
-            cards,
+            card,
             { y: 24, opacity: 0 },
             {
               y: 0,
               opacity: 1,
-              duration: 0.8,
-              stagger: 0.08,
+              duration: 0.78,
+              delay: (index % 3) * 0.06,
               ease: 'power3.out',
               clearProps: 'transform',
               scrollTrigger: {
-                trigger: grid,
-                start: 'top 86%',
-                once: true,
+                trigger: card,
+                start: 'top 90%',
+                toggleActions: 'play none none reverse',
               },
             }
           );
-        }
+        });
       }, grid);
 
       return () => ctx.revert();

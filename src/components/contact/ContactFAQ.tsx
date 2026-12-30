@@ -5,10 +5,10 @@ import { useGSAPReveal, useTextReveal } from '../animations/gsapHooks';
 
 export function ContactFAQ() {
   const [openIndex, setOpenIndex] = useState<number | null>(0);
-  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(headingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.8 });
   useGSAPReveal(listRef, { y: 24, duration: 0.85, start: 'top 86%' });
 
   const toggleItem = (idx: number) => {
@@ -23,15 +23,15 @@ export function ContactFAQ() {
       <div className="by-container">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
           {/* Left Header Column */}
-          <div className="lg:col-span-5">
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
+          <div ref={headerRef} className="lg:col-span-5">
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+            >
               BEFORE WE GET STARTED
             </span>
 
-            <h2
-              ref={headingRef}
-              className="heading-section text-[#0D0D0D]"
-            >
+            <h2 className="heading-section text-[#0D0D0D]">
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
                   A FEW THINGS

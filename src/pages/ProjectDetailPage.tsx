@@ -1,15 +1,13 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { AppRoute } from '../data/services';
 import {
   PortfolioProject,
-  getNextProject,
-  getProjectClient,
   getProjectHref,
-  getRelatedProjects,
 } from '../data/projects';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useGlobalInteractions } from '../components/ui/GlobalInteractions';
 import { ResilientImage } from '../components/ui/ResilientImage';
@@ -38,6 +36,7 @@ export function ProjectDetailPage({
   onNavigate,
   onStartProject,
 }: ProjectDetailPageProps) {
+  const { projects, clients } = useCms();
   const { isHeroReady } = useGlobalInteractions();
   const detailHeroTlRef = useRef<gsap.core.Timeline | null>(null);
 
@@ -48,23 +47,53 @@ export function ProjectDetailPage({
   const heroMediaWrapRef = useRef<HTMLDivElement | null>(null);
   const heroMediaParallaxRef = useRef<HTMLDivElement | null>(null);
 
-  const overviewHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const overviewHeaderRef = useRef<HTMLDivElement | null>(null);
   const overviewBodyRef = useRef<HTMLDivElement | null>(null);
 
-  const approachHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const approachHeaderRef = useRef<HTMLDivElement | null>(null);
   const approachBodyRef = useRef<HTMLDivElement | null>(null);
   const galleryRef = useRef<HTMLDivElement | null>(null);
   const deliverablesRef = useRef<HTMLDivElement | null>(null);
   const outcomesRef = useRef<HTMLDivElement | null>(null);
+  const relatedHeaderRef = useRef<HTMLDivElement | null>(null);
   const relatedRef = useRef<HTMLDivElement | null>(null);
 
   const nextSectionRef = useRef<HTMLDivElement | null>(null);
-  const ctaRef = useRef<HTMLDivElement | null>(null);
+  const ctaHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const ctaCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const ctaActionsRef = useRef<HTMLDivElement | null>(null);
 
-  const linkedClient = getProjectClient(project);
+  const publishedProjects = useMemo(
+    () => projects.filter((p) => p.status === 'published'),
+    [projects]
+  );
+
+  const linkedClient = useMemo(
+    () =>
+      project.clientId
+        ? clients.find((c) => c.id === project.clientId)
+        : undefined,
+    [clients, project.clientId]
+  );
+
   const clientDisplayName = linkedClient?.name || project.clientName || project.title;
-  const relatedProjects = getRelatedProjects(project.slug, 2);
-  const nextProject = getNextProject(project.slug);
+
+  const relatedProjects = useMemo(() => {
+    const others = publishedProjects.filter((p) => p.slug !== project.slug);
+    const sameCategory = others.filter((p) =>
+      p.categories.some((cat) => project.categories.includes(cat))
+    );
+    const remaining = others.filter((p) => !sameCategory.includes(p));
+    return [...sameCategory, ...remaining].slice(0, 2);
+  }, [publishedProjects, project]);
+
+  const nextProject = useMemo(() => {
+    if (publishedProjects.length === 0) return undefined;
+    const idx = publishedProjects.findIndex((p) => p.slug === project.slug);
+    if (idx === -1) return publishedProjects[0];
+    return publishedProjects[(idx + 1) % publishedProjects.length];
+  }, [publishedProjects, project.slug]);
+
   const nextHref = nextProject ? getProjectHref(nextProject.slug) : '/work';
   const servicesLabel = project.services.join(' · ');
 
@@ -140,16 +169,19 @@ export function ProjectDetailPage({
   }, [isHeroReady, project.slug]);
 
   useParallax(heroMediaParallaxRef, { yPercent: -6 });
-  useTextReveal(overviewHeadingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(overviewHeaderRef, { stagger: 0.08, duration: 0.8 });
   useStaggerReveal(overviewBodyRef, { y: 18, stagger: 0.08, duration: 0.78 });
-  useTextReveal(approachHeadingRef, { stagger: 0.08, duration: 0.8 });
+  useTextReveal(approachHeaderRef, { stagger: 0.08, duration: 0.8 });
   useStaggerReveal(approachBodyRef, { y: 18, stagger: 0.08, duration: 0.78 });
-  useStaggerReveal(galleryRef, { y: 24, stagger: 0.1, duration: 0.85 });
+  useStaggerReveal(galleryRef, { y: 24, stagger: 0.1, duration: 0.85, individualTrigger: true });
   useStaggerReveal(deliverablesRef, { y: 18, stagger: 0.07, duration: 0.75 });
   useStaggerReveal(outcomesRef, { y: 18, stagger: 0.08, duration: 0.75 });
+  useTextReveal(relatedHeaderRef, { stagger: 0.08, duration: 0.8 });
   useStaggerReveal(relatedRef, { y: 22, stagger: 0.1, duration: 0.8 });
   useGSAPReveal(nextSectionRef, { y: 20, duration: 0.8 });
-  useGSAPReveal(ctaRef, { y: 22, duration: 0.82, start: 'top 88%' });
+  useTextReveal(ctaHeadingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(ctaCopyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(ctaActionsRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
   return (
     <div className="bg-[#0D0D0D] text-white">
@@ -282,12 +314,15 @@ export function ProjectDetailPage({
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-            <div className="lg:col-span-5">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
+            <div ref={overviewHeaderRef} className="lg:col-span-5">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
                 PROJECT OVERVIEW
               </span>
 
-              <h2 ref={overviewHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     Context &amp;
@@ -364,12 +399,15 @@ export function ProjectDetailPage({
         <div className="by-container">
           {project.creativeApproach && project.creativeApproach.length > 0 && (
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-start">
-              <div className="lg:col-span-5">
-                <span className="eyebrow-label text-[#A8A8A8] block mb-5">
+              <div ref={approachHeaderRef} className="lg:col-span-5">
+                <span
+                  data-reveal-eyebrow
+                  className="eyebrow-label text-[#A8A8A8] block mb-5"
+                >
                   CREATIVE APPROACH
                 </span>
 
-                <h2 ref={approachHeadingRef} className="heading-section text-white">
+                <h2 className="heading-section text-white">
                   <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                     <span data-reveal-line className="block">
                       From insight
@@ -492,7 +530,7 @@ export function ProjectDetailPage({
                   <div
                     key={deliverable}
                     data-stagger-item
-                    className="py-5 border-b border-white/[0.1] flex items-baseline gap-5"
+                    className="py-5 border-b border-white/[0.1] flex items-baseline gap-5 transition-colors duration-200 hover:border-[#F8C311]/45"
                   >
                     <span className="text-xs font-semibold tracking-[0.14em] text-[#F8C311] tabular-nums shrink-0">
                       {String(idx + 1).padStart(2, '0')}
@@ -526,7 +564,7 @@ export function ProjectDetailPage({
                   <div
                     key={outcome}
                     data-stagger-item
-                    className="py-5 border-b border-white/[0.1] flex items-baseline gap-5"
+                    className="py-5 border-b border-white/[0.1] flex items-baseline gap-5 transition-colors duration-200 hover:border-[#F8C311]/45"
                   >
                     <span className="text-xs font-semibold tracking-[0.14em] text-[#F8C311] tabular-nums shrink-0">
                       {String(idx + 1).padStart(2, '0')}
@@ -552,12 +590,19 @@ export function ProjectDetailPage({
         >
           <div className="by-container">
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-12 lg:mb-16">
-              <div>
-                <span className="eyebrow-label text-[#A8A8A8] block mb-4">
+              <div ref={relatedHeaderRef}>
+                <span
+                  data-reveal-eyebrow
+                  className="eyebrow-label text-[#A8A8A8] block mb-4"
+                >
                   RELATED PROJECTS
                 </span>
                 <h2 className="heading-section text-white">
-                  CONTINUE EXPLORING.
+                  <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                    <span data-reveal-line className="block">
+                      CONTINUE EXPLORING.
+                    </span>
+                  </span>
                 </h2>
               </div>
 
@@ -639,22 +684,38 @@ export function ProjectDetailPage({
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={ctaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7">
-              <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                YOUR PROJECT
-                <br />
-                COULD BE NEXT.
+              <h2
+                ref={ctaHeadingRef}
+                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              >
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    YOUR PROJECT
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    COULD BE NEXT.
+                  </span>
+                </span>
               </h2>
 
-              <p className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[500px] mt-5">
+              <p
+                ref={ctaCopyRef}
+                className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[500px] mt-5"
+              >
                 Have a brand to build, a website to launch or a story to tell? Let&apos;s
                 create something meaningful together.
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+            <div
+              ref={ctaActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 import { ArrowUpRight, ChevronDown } from 'lucide-react';
-import { NAV_ITEMS } from '../../data/site';
-import { AppRoute, SERVICES_LIST, getServiceHref } from '../../data/services';
+import { useCms } from '../../context/CmsContext';
+import { AppRoute, getServiceHref } from '../../data/services';
 import { useSmoothScroll } from '../animations/SmoothScrollProvider';
 
 interface MobileNavigationProps {
@@ -23,6 +23,8 @@ export function MobileNavigation({
   const accordionInnerRef = useRef<HTMLUListElement | null>(null);
   const [servicesExpanded, setServicesExpanded] = useState(false);
 
+  const { siteConfig, services } = useCms();
+  const navItems = siteConfig.navigation.headerItems;
   const { stopScroll, startScroll } = useSmoothScroll();
 
   const hasMountedRef = useRef(false);
@@ -144,7 +146,7 @@ export function MobileNavigation({
       }`}
     >
       <nav aria-label="Mobile Navigation" className="flex flex-col gap-3">
-        {NAV_ITEMS.map((item) => {
+        {navItems.map((item) => {
           if (item.hasDropdown) {
             return (
               <div
@@ -178,7 +180,7 @@ export function MobileNavigation({
                     ref={accordionInnerRef}
                     className="mt-3 border-t border-[#292929] divide-y divide-[#292929] flex flex-col"
                   >
-                    {SERVICES_LIST.map((service) => {
+                    {services.map((service) => {
                       const href = getServiceHref(service.slug);
                       const isCurrent = currentPath === href;
 

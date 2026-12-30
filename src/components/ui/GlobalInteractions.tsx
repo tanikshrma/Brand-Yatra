@@ -16,15 +16,27 @@ export function useGlobalInteractions() {
   return useContext(GlobalInteractionsContext);
 }
 
-export function GlobalInteractions({ children }: { children: ReactNode }) {
+export function GlobalInteractions({
+  children,
+  disableEffects = false,
+}: {
+  children: ReactNode;
+  disableEffects?: boolean;
+}) {
+  const isInitialAdmin =
+    disableEffects ||
+    (typeof window !== 'undefined' &&
+      (window.location.pathname === '/admin' ||
+        window.location.pathname.startsWith('/admin/')));
+
   const [isHeroReady, setIsHeroReady] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isInitialAdmin) return true;
     if (hasPreloaderFinished()) return true;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
   const [isPreloaderActive, setIsPreloaderActive] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
+    if (typeof window === 'undefined' || isInitialAdmin) return false;
     if (hasPreloaderFinished()) return false;
     return !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
@@ -39,12 +51,21 @@ export function GlobalInteractions({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <GlobalInteractionsContext.Provider value={{ isPreloaderActive, isHeroReady }}>
-      <BrandPreloader
-        onRevealReady={handleRevealReady}
-        onComplete={handleComplete}
-      />
-      <CustomCursor />
+    <GlobalInteractionsContext.Provider
+      value={{
+        isPreloaderActive: disableEffects ? false : isPreloaderActive,
+        isHeroReady: disableEffects ? true : isHeroReady,
+      }}
+    >
+      {!disableEffects && (
+        <>
+          <BrandPreloader
+            onRevealReady={handleRevealReady}
+            onComplete={handleComplete}
+          />
+          <CustomCursor />
+        </>
+      )}
       {children}
     </GlobalInteractionsContext.Provider>
   );

@@ -2,7 +2,7 @@ import { useRef } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { AppRoute } from '../../data/services';
 import { ArticleData } from '../../data/articles';
-import { useStaggerReveal } from '../animations/gsapHooks';
+import { useStaggerReveal, useTextReveal } from '../animations/gsapHooks';
 import { ArticleCard } from './ArticleCard';
 
 interface RelatedArticlesProps {
@@ -11,7 +11,10 @@ interface RelatedArticlesProps {
 }
 
 export function RelatedArticles({ articles, onNavigate }: RelatedArticlesProps) {
+  const headerRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+
+  useTextReveal(headerRef, { stagger: 0.08, duration: 0.78 });
   useStaggerReveal(gridRef, {
     y: 22,
     stagger: 0.08,
@@ -28,12 +31,19 @@ export function RelatedArticles({ articles, onNavigate }: RelatedArticlesProps) 
     >
       <div className="by-container">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-12 lg:mb-16">
-          <div>
-            <span className="eyebrow-label text-[#0D0D0D]/60 block mb-4">
+          <div ref={headerRef}>
+            <span
+              data-reveal-eyebrow
+              className="eyebrow-label text-[#0D0D0D]/60 block mb-4"
+            >
               CONTINUE READING
             </span>
             <h2 className="heading-section text-[#0D0D0D]">
-              Related perspectives.
+              <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                <span data-reveal-line className="block">
+                  Related perspectives.
+                </span>
+              </span>
             </h2>
           </div>
 

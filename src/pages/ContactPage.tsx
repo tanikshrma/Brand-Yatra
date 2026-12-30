@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { AppRoute } from '../data/services';
 import { CONTACT_FAQS } from '../data/contact';
-import { SITE_CONFIG } from '../data/site';
+import { useCms } from '../context/CmsContext';
 import { ContactHero } from '../components/contact/ContactHero';
 import { ContactForm } from '../components/contact/ContactForm';
 import { ContactInfo } from '../components/contact/ContactInfo';
@@ -13,6 +13,8 @@ interface ContactPageProps {
 }
 
 export function ContactPage({ initialService, onNavigate }: ContactPageProps) {
+  const { siteConfig } = useCms();
+
   const structuredDataJson = useMemo(() => {
     const origin =
       typeof window !== 'undefined' ? window.location.origin : '';
@@ -21,14 +23,14 @@ export function ContactPage({ initialService, onNavigate }: ContactPageProps) {
     const contactPageSchema = {
       '@context': 'https://schema.org',
       '@type': 'ContactPage',
-      name: 'Contact Brand Yatra — Start a Project',
+      name: `Contact ${siteConfig.global.brandName} — Start a Project`,
       url: canonicalUrl,
       description:
-        'Start a branding, web development or digital marketing project with Brand Yatra.',
+        `Start a branding, web development or digital marketing project with ${siteConfig.global.brandName}.`,
       mainEntity: {
         '@type': 'Organization',
-        name: SITE_CONFIG.brandName,
-        email: SITE_CONFIG.contact.email,
+        name: siteConfig.global.brandName,
+        email: siteConfig.global.contact.email,
       },
     };
 
@@ -65,7 +67,7 @@ export function ContactPage({ initialService, onNavigate }: ContactPageProps) {
     };
 
     return JSON.stringify([contactPageSchema, faqSchema, breadcrumbSchema]);
-  }, []);
+  }, [siteConfig.global]);
 
   return (
     <div className="bg-[#0D0D0D] text-white">

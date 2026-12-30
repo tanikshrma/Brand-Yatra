@@ -4,9 +4,8 @@ import { AppRoute } from '../data/services';
 import {
   ARTICLES_PER_PAGE,
   ArticleFilterCategory,
-  getFeaturedArticle,
-  getPublishedArticles,
 } from '../data/articles';
+import { useCms } from '../context/CmsContext';
 import { BrandButton } from '../components/ui/BrandButton';
 import { useSmoothScroll } from '../components/animations/SmoothScrollProvider';
 import { useGSAPReveal, useTextReveal } from '../components/animations/gsapHooks';
@@ -22,19 +21,32 @@ interface InsightsPageProps {
 }
 
 export function InsightsPage({ onNavigate, onStartProject }: InsightsPageProps) {
+  const { articles } = useCms();
   const [activeCategory, setActiveCategory] = useState<ArticleFilterCategory>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
 
   const { scrollTo } = useSmoothScroll();
-  const journalHeadingRef = useRef<HTMLHeadingElement | null>(null);
-  const closingCtaRef = useRef<HTMLDivElement | null>(null);
+  const journalHeaderRef = useRef<HTMLDivElement | null>(null);
+  const articleCountRef = useRef<HTMLDivElement | null>(null);
+  const closingHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  const closingCopyRef = useRef<HTMLParagraphElement | null>(null);
+  const closingActionsRef = useRef<HTMLDivElement | null>(null);
 
-  useTextReveal(journalHeadingRef, { stagger: 0.08, duration: 0.82 });
-  useGSAPReveal(closingCtaRef, { y: 22, duration: 0.85, start: 'top 88%' });
+  useTextReveal(journalHeaderRef, { stagger: 0.08, duration: 0.82 });
+  useGSAPReveal(articleCountRef, { y: 12, duration: 0.6, start: 'top 92%' });
+  useTextReveal(closingHeadingRef, { stagger: 0.08, duration: 0.82, start: 'top 94%' });
+  useGSAPReveal(closingCopyRef, { y: 18, duration: 0.72, delay: 0.08, start: 'top 95%' });
+  useGSAPReveal(closingActionsRef, { y: 18, duration: 0.75, delay: 0.14, start: 'top 95%' });
 
-  const publishedArticles = useMemo(() => getPublishedArticles(), []);
-  const featuredArticle = useMemo(() => getFeaturedArticle(), []);
+  const publishedArticles = useMemo(
+    () => articles.filter((a) => a.status === 'published'),
+    [articles]
+  );
+  const featuredArticle = useMemo(
+    () => publishedArticles.find((a) => a.featured) ?? publishedArticles[0],
+    [publishedArticles]
+  );
 
   /* Dynamically filter published articles by category + search query (title, category, summary) */
   const filteredArticles = useMemo(() => {
@@ -110,12 +122,15 @@ export function InsightsPage({ onNavigate, onStartProject }: InsightsPageProps) 
       >
         <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-end mb-12 lg:mb-16">
-            <div className="lg:col-span-8">
-              <span className="eyebrow-label text-[#0D0D0D]/60 block mb-5">
+            <div ref={journalHeaderRef} className="lg:col-span-8">
+              <span
+                data-reveal-eyebrow
+                className="eyebrow-label text-[#0D0D0D]/60 block mb-5"
+              >
                 EXPLORE THE JOURNAL
               </span>
 
-              <h2 ref={journalHeadingRef} className="heading-section text-[#0D0D0D]">
+              <h2 className="heading-section text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     Perspectives that
@@ -129,7 +144,7 @@ export function InsightsPage({ onNavigate, onStartProject }: InsightsPageProps) 
               </h2>
             </div>
 
-            <div className="lg:col-span-4 lg:text-right">
+            <div ref={articleCountRef} className="lg:col-span-4 lg:text-right">
               <span className="eyebrow-label text-[#0D0D0D]/50 tabular-nums">
                 {String(filteredArticles.length).padStart(2, '0')}{' '}
                 {filteredArticles.length === 1 ? 'ARTICLE' : 'ARTICLES'}
@@ -166,22 +181,38 @@ export function InsightsPage({ onNavigate, onStartProject }: InsightsPageProps) 
         data-cursor-theme="yellow"
         className="bg-[#F8C311] text-[#0D0D0D] py-20 sm:py-24 lg:py-32"
       >
-        <div ref={closingCtaRef} className="by-container">
+        <div className="by-container">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-7">
-              <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
-                GOOD IDEAS
-                <br />
-                DESERVE TO TRAVEL.
+              <h2
+                ref={closingHeadingRef}
+                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              >
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    GOOD IDEAS
+                  </span>
+                </span>
+                <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
+                  <span data-reveal-line className="block">
+                    DESERVE TO TRAVEL.
+                  </span>
+                </span>
               </h2>
 
-              <p className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[520px] mt-5">
+              <p
+                ref={closingCopyRef}
+                className="text-[16px] sm:text-[17px] leading-[1.6] text-[#0D0D0D]/85 max-w-[520px] mt-5"
+              >
                 Explore fresh thinking, creative perspectives and practical insights from
                 Brand Yatra—or partner with us to bring your next big idea to life.
               </p>
             </div>
 
-            <div className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6">
+            <div
+              ref={closingActionsRef}
+              className="lg:col-span-5 flex flex-col sm:flex-row lg:flex-col xl:flex-row sm:items-center lg:items-start xl:items-center lg:justify-end gap-6"
+            >
               <BrandButton
                 variant="dark"
                 size="lg"
