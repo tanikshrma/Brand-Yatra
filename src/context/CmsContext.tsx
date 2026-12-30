@@ -42,6 +42,7 @@ import {
   auth,
   googleProvider,
   isFirebaseConfigured,
+  requireFirebaseAuth,
   testConnection,
 } from '../lib/firebase';
 
@@ -531,7 +532,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   }, [refreshPublicContent]);
 
   useEffect(() => {
-    if (!isFirebaseConfigured) {
+    if (!isFirebaseConfigured || !auth) {
       setAuthChecking(false);
       setAuthReady(true);
       return;
@@ -547,7 +548,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const loginWithGoogle = useCallback(async () => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      await signInWithPopup(requireFirebaseAuth(), googleProvider);
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -555,7 +556,11 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const loginWithEmail = useCallback(async (email: string, password: string) => {
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(
+        requireFirebaseAuth(),
+        email.trim(),
+        password
+      );
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
@@ -563,14 +568,15 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
   const sendAdminPasswordReset = useCallback(async (email: string) => {
     try {
-      await sendPasswordResetEmail(auth, email.trim());
+      await sendPasswordResetEmail(requireFirebaseAuth(), email.trim());
     } catch (err) {
       throw new Error(formatFirebaseAuthError(err));
     }
   }, []);
 
   const sendAdminVerificationEmail = useCallback(async () => {
-    const currentUser = auth.currentUser;
+    const clientAuth = requireFirebaseAuth();
+    const currentUser = clientAuth.currentUser;
     if (!currentUser) {
       throw new Error('No authenticated user session found. Please sign in again.');
     }
@@ -588,7 +594,17 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const checkEmailVerificationAndRefresh = useCallback(async () => {
-    const currentUser = auth.currentUser;
+    let clientAuth;
+    try {
+      clientAuth = requireFirebaseAuth();
+    } catch (err) {
+      return {
+        verified: false,
+        authorized: false,
+        message: formatFirebaseAuthError(err),
+      };
+    }
+    const currentUser = clientAuth.currentUser;
     if (!currentUser) {
       return {
         verified: false,
@@ -599,7 +615,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
     try {
       await currentUser.reload();
-      const reloadedUser = auth.currentUser;
+      const reloadedUser = clientAuth.currentUser;
       if (!reloadedUser) {
         setFirebaseUser(null);
         setNeedsEmailVerification(false);
@@ -632,24 +648,27 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   }, [verifyAndLoadAdmin]);
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    if (auth) {
+      await signOut(auth);
+    }
     setAdminProfile(null);
     setNeedsEmailVerification(false);
     setAuthDenialReason(null);
   }, []);
 
   const refreshAdminSession = useCallback(async () => {
-    if (auth.currentUser) {
+    const activeUser = auth?.currentUser ?? null;
+    if (activeUser) {
       try {
-        await auth.currentUser.reload();
-        if (auth.currentUser.emailVerified) {
-          await auth.currentUser.getIdToken(true);
+        await activeUser.reload();
+        if (activeUser.emailVerified) {
+          await activeUser.getIdToken(true);
         }
       } catch {
         /* Proceed to verifyAndLoadAdmin to surface real error state */
       }
     }
-    await verifyAndLoadAdmin(auth.currentUser, { forceTokenRefresh: true });
+    await verifyAndLoadAdmin(auth?.currentUser ?? null, { forceTokenRefresh: true });
   }, [verifyAndLoadAdmin]);
 
   const value = useMemo<CmsContextValue>(

@@ -13,6 +13,10 @@ import {
 } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
 import {
+  isFirebaseConfigured,
+  missingFirebaseEnvVars,
+} from '../../lib/firebase';
+import {
   ADMIN_BTN_DARK,
   ADMIN_BTN_PRIMARY,
   ADMIN_BTN_SECONDARY,
@@ -364,6 +368,23 @@ export function AdminAuthGate({ onBackToSite }: AdminAuthGateProps) {
                   </p>
                 </div>
 
+                {!isFirebaseConfigured && (
+                  <div className="p-3.5 rounded-md bg-amber-50 border border-amber-200 flex items-start gap-2.5 text-xs text-amber-900">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" />
+                    <div className="space-y-1">
+                      <p className="font-semibold">
+                        Firebase Authentication is not configured in this build.
+                      </p>
+                      <p className="text-[11px] leading-relaxed">
+                        Add the following environment variables in Vercel and redeploy:{' '}
+                        <span className="font-mono">
+                          {missingFirebaseEnvVars.join(', ')}
+                        </span>
+                      </p>
+                    </div>
+                  </div>
+                )}
+
                 {errorMsg && (
                   <div className="p-3.5 rounded-md bg-red-50 border border-red-200 flex items-start gap-2.5 text-xs text-red-800">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
@@ -380,9 +401,9 @@ export function AdminAuthGate({ onBackToSite }: AdminAuthGateProps) {
 
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || !isFirebaseConfigured}
                   onClick={handleGoogleLogin}
-                  className={`${ADMIN_BTN_PRIMARY} w-full py-2.5 text-xs`}
+                  className={`${ADMIN_BTN_PRIMARY} w-full py-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
                   Continue with Google
                 </button>
@@ -427,9 +448,9 @@ export function AdminAuthGate({ onBackToSite }: AdminAuthGateProps) {
                   <div className="flex items-center justify-between pt-1">
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !isFirebaseConfigured}
                       onClick={handlePasswordReset}
-                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5B5A55] hover:text-[#111111] cursor-pointer"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-[#5B5A55] hover:text-[#111111] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <KeyRound className="w-3.5 h-3.5" />
                       Forgot password?
@@ -437,8 +458,8 @@ export function AdminAuthGate({ onBackToSite }: AdminAuthGateProps) {
 
                     <button
                       type="submit"
-                      disabled={busy}
-                      className={ADMIN_BTN_DARK}
+                      disabled={busy || !isFirebaseConfigured}
+                      className={`${ADMIN_BTN_DARK} disabled:opacity-50 disabled:cursor-not-allowed`}
                     >
                       {busy ? 'Signing in...' : 'Sign In'}
                     </button>

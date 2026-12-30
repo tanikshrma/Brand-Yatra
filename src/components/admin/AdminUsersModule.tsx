@@ -95,7 +95,7 @@ export function AdminUsersModule({
   };
 
   const syncClaimsWithFeedback = async (uid: string, successLabel: string) => {
-    const idToken = await auth.currentUser?.getIdToken().catch(() => null);
+    const idToken = await auth?.currentUser?.getIdToken().catch(() => null);
     if (!idToken) {
       onNotify(`${successLabel} (Sign in again to sync custom claims.)`);
       return;

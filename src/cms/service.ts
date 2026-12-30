@@ -1382,7 +1382,7 @@ function uploadFileToCloudinaryWithProgress(
 }
 
 async function getAdminAuthHeader(): Promise<string> {
-  const token = await auth.currentUser?.getIdToken();
+  const token = await auth?.currentUser?.getIdToken();
   if (!token) {
     throw new Error('Administrator authentication required. Please sign in again.');
   }

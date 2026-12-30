@@ -54,7 +54,15 @@ const measurementId = (env.VITE_FIREBASE_MEASUREMENT_ID || '').trim();
 export const resolvedDatabaseId =
   (env.VITE_FIREBASE_DATABASE_ID || '').trim() || '(default)';
 
-export const isFirebaseConfigured = Boolean(apiKey && projectId);
+export const missingFirebaseEnvVars: string[] = [
+  ...(!apiKey ? ['VITE_FIREBASE_API_KEY'] : []),
+  ...(!authDomain ? ['VITE_FIREBASE_AUTH_DOMAIN'] : []),
+  ...(!projectId ? ['VITE_FIREBASE_PROJECT_ID'] : []),
+  ...(!messagingSenderId ? ['VITE_FIREBASE_MESSAGING_SENDER_ID'] : []),
+  ...(!appId ? ['VITE_FIREBASE_APP_ID'] : []),
+];
+
+export const isFirebaseConfigured = Boolean(apiKey && authDomain && projectId && appId);
 
 export const firebaseConfigSource: 'env' | 'none' = isFirebaseConfigured
   ? 'env'
@@ -79,20 +87,30 @@ export const firebaseProjectMetadata = {
 };
 
 const app = isFirebaseConfigured
-  ? getApps().length
+  ? getApps().length > 0
     ? getApp()
     : initializeApp(resolvedFirebaseConfig)
   : null;
 
-export const auth: Auth = app
-  ? getAuth(app)
-  : ({ currentUser: null } as unknown as Auth);
+export const auth: Auth | null = app ? getAuth(app) : null;
 
 export const db: Firestore = app
   ? resolvedDatabaseId && resolvedDatabaseId !== '(default)'
     ? getFirestore(app, resolvedDatabaseId)
     : getFirestore(app)
   : ({} as unknown as Firestore);
+
+export function requireFirebaseAuth(): Auth {
+  if (!auth) {
+    const missing = missingFirebaseEnvVars.length
+      ? missingFirebaseEnvVars.join(', ')
+      : 'VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_APP_ID';
+    throw new Error(
+      `Firebase Authentication is not configured in this build. Missing environment variable(s): ${missing}. Add them to Vercel Environment Variables and redeploy.`
+    );
+  }
+  return auth;
+}
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

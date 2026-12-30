@@ -154,7 +154,7 @@ export function OverviewModule({
 
   const handleVerifyServerToken = async () => {
     try {
-      const idToken = await auth.currentUser?.getIdToken();
+      const idToken = await auth?.currentUser?.getIdToken();
       if (!idToken) {
         setServerTokenCheck({
           checked: true,
