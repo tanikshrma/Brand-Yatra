@@ -16,16 +16,8 @@ import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 async function main() {
-  const projectId = (
-    process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    'brand-yatra'
-  ).trim();
-  const databaseId = (
-    process.env.FIREBASE_DATABASE_ID ||
-    process.env.VITE_FIREBASE_DATABASE_ID ||
-    '(default)'
-  ).trim();
+  const projectId = (process.env.FIREBASE_PROJECT_ID || 'brand-yatra').trim();
+  const databaseId = (process.env.FIREBASE_DATABASE_ID || '(default)').trim();
   const bootstrapEmail = (
     process.env.ADMIN_BOOTSTRAP_EMAIL || 'tanik.creativemonk@gmail.com'
   )

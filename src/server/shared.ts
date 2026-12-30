@@ -27,13 +27,9 @@ let adminAppInstance: App | null = null;
 const DEFAULT_ADMIN_BOOTSTRAP_EMAIL = 'tanik.creativemonk@gmail.com';
 
 export function getFirebaseServerMeta(): CachedFirebaseMeta {
-  const projectId =
-    (process.env.FIREBASE_PROJECT_ID || '').trim() ||
-    (process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
+  const projectId = (process.env.FIREBASE_PROJECT_ID || '').trim();
   const databaseId =
-    (process.env.FIREBASE_DATABASE_ID || '').trim() ||
-    (process.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
-    '(default)';
+    (process.env.FIREBASE_DATABASE_ID || '').trim() || '(default)';
   const bootstrapEmail = (
     process.env.ADMIN_BOOTSTRAP_EMAIL || DEFAULT_ADMIN_BOOTSTRAP_EMAIL
   )

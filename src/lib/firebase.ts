@@ -38,28 +38,28 @@ export interface FirestoreErrorInfo {
   };
 }
 
-const env =
-  typeof import.meta !== 'undefined' && import.meta.env
-    ? import.meta.env
-    : ({} as Record<string, string | undefined>);
+const injectedConfig =
+  typeof __FIREBASE_CLIENT_CONFIG__ !== 'undefined'
+    ? __FIREBASE_CLIENT_CONFIG__
+    : null;
 
-const apiKey = (env.VITE_FIREBASE_API_KEY || '').trim();
-const authDomain = (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
-const projectId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
-const storageBucket = (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
-const messagingSenderId = (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
-const appId = (env.VITE_FIREBASE_APP_ID || '').trim();
-const measurementId = (env.VITE_FIREBASE_MEASUREMENT_ID || '').trim();
+const apiKey = (injectedConfig?.apiKey || '').trim();
+const authDomain = (injectedConfig?.authDomain || '').trim();
+const projectId = (injectedConfig?.projectId || '').trim();
+const storageBucket = (injectedConfig?.storageBucket || '').trim();
+const messagingSenderId = (injectedConfig?.messagingSenderId || '').trim();
+const appId = (injectedConfig?.appId || '').trim();
+const measurementId = (injectedConfig?.measurementId || '').trim();
 
 export const resolvedDatabaseId =
-  (env.VITE_FIREBASE_DATABASE_ID || '').trim() || '(default)';
+  (injectedConfig?.databaseId || '').trim() || '(default)';
 
 export const missingFirebaseEnvVars: string[] = [
-  ...(!apiKey ? ['VITE_FIREBASE_API_KEY'] : []),
-  ...(!authDomain ? ['VITE_FIREBASE_AUTH_DOMAIN'] : []),
-  ...(!projectId ? ['VITE_FIREBASE_PROJECT_ID'] : []),
-  ...(!messagingSenderId ? ['VITE_FIREBASE_MESSAGING_SENDER_ID'] : []),
-  ...(!appId ? ['VITE_FIREBASE_APP_ID'] : []),
+  ...(!apiKey ? ['FIREBASE_API_KEY'] : []),
+  ...(!authDomain ? ['FIREBASE_AUTH_DOMAIN'] : []),
+  ...(!projectId ? ['FIREBASE_PROJECT_ID'] : []),
+  ...(!messagingSenderId ? ['FIREBASE_MESSAGING_SENDER_ID'] : []),
+  ...(!appId ? ['FIREBASE_APP_ID'] : []),
 ];
 
 export const isFirebaseConfigured = Boolean(apiKey && authDomain && projectId && appId);
@@ -104,7 +104,7 @@ export function requireFirebaseAuth(): Auth {
   if (!auth) {
     const missing = missingFirebaseEnvVars.length
       ? missingFirebaseEnvVars.join(', ')
-      : 'VITE_FIREBASE_API_KEY, VITE_FIREBASE_AUTH_DOMAIN, VITE_FIREBASE_PROJECT_ID, VITE_FIREBASE_APP_ID';
+      : 'FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID, FIREBASE_APP_ID';
     throw new Error(
       `Firebase Authentication is not configured in this build. Missing environment variable(s): ${missing}. Add them to Vercel Environment Variables and redeploy.`
     );

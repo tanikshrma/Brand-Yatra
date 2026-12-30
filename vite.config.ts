@@ -3,15 +3,38 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
 const rootDir =
   typeof import.meta.dirname === 'string'
     ? import.meta.dirname
     : path.dirname(fileURLToPath(import.meta.url));
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  // Load env values on the build side only; Vite's default envPrefix remains 'VITE_'
+  // so no unprefixed server secrets are ever auto-exposed to client code.
+  const env = loadEnv(mode, rootDir, '');
+  const readEnv = (key: string) =>
+    (process.env[key] ?? env[key] ?? '').trim();
+
+  // Explicit allowlist of public Firebase Web SDK client fields ONLY.
+  // Never include FIREBASE_SERVICE_ACCOUNT_KEY, ADMIN_BOOTSTRAP_EMAIL,
+  // CLOUDINARY_API_SECRET, RESEND_API_KEY, or other server secrets here.
+  const firebaseClientConfig = {
+    apiKey: readEnv('FIREBASE_API_KEY'),
+    authDomain: readEnv('FIREBASE_AUTH_DOMAIN'),
+    projectId: readEnv('FIREBASE_PROJECT_ID'),
+    storageBucket: readEnv('FIREBASE_STORAGE_BUCKET'),
+    messagingSenderId: readEnv('FIREBASE_MESSAGING_SENDER_ID'),
+    appId: readEnv('FIREBASE_APP_ID'),
+    measurementId: readEnv('FIREBASE_MEASUREMENT_ID'),
+    databaseId: readEnv('FIREBASE_DATABASE_ID') || '(default)',
+  };
+
   return {
+    define: {
+      __FIREBASE_CLIENT_CONFIG__: JSON.stringify(firebaseClientConfig),
+    },
     plugins: [
       react(),
       tailwindcss(),
