@@ -1,5 +1,3 @@
-import fs from 'fs';
-import path from 'path';
 import { getApps, initializeApp, cert, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
@@ -24,45 +22,18 @@ interface CachedFirebaseMeta {
   hasServiceAccount: boolean;
 }
 
-let cachedMeta: CachedFirebaseMeta | null = null;
 let adminAppInstance: App | null = null;
-
-function readAppletConfigMeta(): { projectId: string; databaseId: string } {
-  try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as {
-        projectId?: string;
-        firestoreDatabaseId?: string;
-      };
-      return {
-        projectId: parsed.projectId || '',
-        databaseId: parsed.firestoreDatabaseId || '(default)',
-      };
-    }
-  } catch {
-    /* Fallback to environment variables */
-  }
-  return { projectId: '', databaseId: '(default)' };
-}
 
 const DEFAULT_ADMIN_BOOTSTRAP_EMAIL = 'tanik.creativemonk@gmail.com';
 
 export function getFirebaseServerMeta(): CachedFirebaseMeta {
-  if (cachedMeta) return cachedMeta;
-  const fallback = readAppletConfigMeta();
-  const envProjectId =
+  const projectId =
     (process.env.FIREBASE_PROJECT_ID || '').trim() ||
     (process.env.VITE_FIREBASE_PROJECT_ID || '').trim();
-  const hasEnvConfig = Boolean(
-    envProjectId && envProjectId !== 'remixed-project-id'
-  );
-  const projectId = hasEnvConfig ? envProjectId : fallback.projectId;
-  const databaseId = hasEnvConfig
-    ? (process.env.FIREBASE_DATABASE_ID || '').trim() ||
-      (process.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
-      '(default)'
-    : fallback.databaseId || '(default)';
+  const databaseId =
+    (process.env.FIREBASE_DATABASE_ID || '').trim() ||
+    (process.env.VITE_FIREBASE_DATABASE_ID || '').trim() ||
+    '(default)';
   const bootstrapEmail = (
     process.env.ADMIN_BOOTSTRAP_EMAIL || DEFAULT_ADMIN_BOOTSTRAP_EMAIL
   )
@@ -72,13 +43,12 @@ export function getFirebaseServerMeta(): CachedFirebaseMeta {
     (process.env.FIREBASE_SERVICE_ACCOUNT_KEY || '').trim()
   );
 
-  cachedMeta = {
+  return {
     projectId,
     databaseId,
     bootstrapEmail,
     hasServiceAccount,
   };
-  return cachedMeta;
 }
 
 function getFirestoreForAdmin(app: App, databaseId: string) {
@@ -898,7 +868,7 @@ export async function handleContactRequest(
     const app = getOrInitAdminApp();
     if (app) {
       try {
-        const firestore = getFirestore(app, meta.databaseId);
+        const firestore = getFirestoreForAdmin(app, meta.databaseId);
         leadId = `lead-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
         await firestore.doc(`leads/${leadId}`).set({
           fullName: inquiry.fullName.slice(0, 120),

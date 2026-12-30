@@ -11,7 +11,6 @@ import {
   getFirestore,
   type Firestore,
 } from 'firebase/firestore';
-import firebaseAppletConfig from '../../firebase-applet-config.json';
 
 export enum OperationType {
   CREATE = 'create',
@@ -44,77 +43,56 @@ const env =
     ? import.meta.env
     : ({} as Record<string, string | undefined>);
 
-const envProjectId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
-const hasEnvFirebaseConfig = Boolean(
-  envProjectId && envProjectId !== 'remixed-project-id'
-);
+const apiKey = (env.VITE_FIREBASE_API_KEY || '').trim();
+const authDomain = (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim();
+const projectId = (env.VITE_FIREBASE_PROJECT_ID || '').trim();
+const storageBucket = (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim();
+const messagingSenderId = (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim();
+const appId = (env.VITE_FIREBASE_APP_ID || '').trim();
+const measurementId = (env.VITE_FIREBASE_MEASUREMENT_ID || '').trim();
 
-const hasAppletFallbackConfig = Boolean(
-  firebaseAppletConfig.apiKey &&
-    firebaseAppletConfig.projectId &&
-    firebaseAppletConfig.projectId !== 'remixed-project-id'
-);
+export const resolvedDatabaseId =
+  (env.VITE_FIREBASE_DATABASE_ID || '').trim() || '(default)';
 
-export const firebaseConfigSource: 'env' | 'applet-config' | 'none' =
-  hasEnvFirebaseConfig
-    ? 'env'
-    : hasAppletFallbackConfig
-      ? 'applet-config'
-      : 'none';
+export const isFirebaseConfigured = Boolean(apiKey && projectId);
 
-const resolvedFirebaseConfig: FirebaseOptions = hasEnvFirebaseConfig
-  ? {
-      apiKey: (env.VITE_FIREBASE_API_KEY || '').trim(),
-      authDomain: (env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
-      projectId: envProjectId,
-      storageBucket: (env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
-      messagingSenderId: (env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-      appId: (env.VITE_FIREBASE_APP_ID || '').trim(),
-      ...(env.VITE_FIREBASE_MEASUREMENT_ID
-        ? { measurementId: env.VITE_FIREBASE_MEASUREMENT_ID.trim() }
-        : {}),
-    }
-  : hasAppletFallbackConfig
-    ? {
-        apiKey: firebaseAppletConfig.apiKey,
-        authDomain: firebaseAppletConfig.authDomain,
-        projectId: firebaseAppletConfig.projectId,
-        storageBucket: firebaseAppletConfig.storageBucket,
-        messagingSenderId: firebaseAppletConfig.messagingSenderId,
-        appId: firebaseAppletConfig.appId,
-        ...(firebaseAppletConfig.measurementId
-          ? { measurementId: firebaseAppletConfig.measurementId }
-          : {}),
-      }
-    : {};
+export const firebaseConfigSource: 'env' | 'none' = isFirebaseConfigured
+  ? 'env'
+  : 'none';
 
-export const resolvedDatabaseId = hasEnvFirebaseConfig
-  ? (env.VITE_FIREBASE_DATABASE_ID || '').trim() || '(default)'
-  : hasAppletFallbackConfig
-    ? firebaseAppletConfig.firestoreDatabaseId || '(default)'
-    : '(default)';
+const resolvedFirebaseConfig: FirebaseOptions = {
+  apiKey,
+  authDomain,
+  projectId,
+  ...(storageBucket ? { storageBucket } : {}),
+  ...(messagingSenderId ? { messagingSenderId } : {}),
+  ...(appId ? { appId } : {}),
+  ...(measurementId ? { measurementId } : {}),
+};
 
 export const firebaseProjectMetadata = {
-  projectId: resolvedFirebaseConfig.projectId || '',
-  authDomain: resolvedFirebaseConfig.authDomain || '',
-  storageBucket: resolvedFirebaseConfig.storageBucket || '',
+  projectId,
+  authDomain,
+  storageBucket,
   databaseId: resolvedDatabaseId,
   configSource: firebaseConfigSource,
 };
 
-export const isFirebaseConfigured = Boolean(
-  resolvedFirebaseConfig.apiKey &&
-    resolvedFirebaseConfig.projectId &&
-    resolvedFirebaseConfig.projectId !== 'remixed-project-id'
-);
+const app = isFirebaseConfigured
+  ? getApps().length
+    ? getApp()
+    : initializeApp(resolvedFirebaseConfig)
+  : null;
 
-const app = getApps().length ? getApp() : initializeApp(resolvedFirebaseConfig);
+export const auth: Auth = app
+  ? getAuth(app)
+  : ({ currentUser: null } as unknown as Auth);
 
-export const auth: Auth = getAuth(app);
-export const db: Firestore =
-  resolvedDatabaseId && resolvedDatabaseId !== '(default)'
+export const db: Firestore = app
+  ? resolvedDatabaseId && resolvedDatabaseId !== '(default)'
     ? getFirestore(app, resolvedDatabaseId)
-    : getFirestore(app);
+    : getFirestore(app)
+  : ({} as unknown as Firestore);
 
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -125,16 +103,17 @@ export function handleFirestoreError(
   operationType: OperationType,
   path: string | null
 ): never {
+  const currentUser = auth?.currentUser ?? null;
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
+      userId: currentUser?.uid,
+      email: currentUser?.email,
+      emailVerified: currentUser?.emailVerified,
+      isAnonymous: currentUser?.isAnonymous,
+      tenantId: currentUser?.tenantId,
       providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
+        currentUser?.providerData?.map((provider) => ({
           providerId: provider.providerId,
           email: provider.email,
         })) || [],

@@ -386,9 +386,7 @@ export function OverviewModule({
               <span className="font-semibold text-[#111111]">
                 {firebaseProjectMetadata.configSource === 'env'
                   ? 'Environment Variables'
-                  : firebaseProjectMetadata.configSource === 'applet-config'
-                    ? 'Fallback Config'
-                    : 'Missing'}
+                  : 'Missing'}
               </span>
             </p>
             {serverTokenCheck ? (
