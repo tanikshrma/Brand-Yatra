@@ -11,11 +11,11 @@
     },
     {
       "source": "/api/admin/:action",
-      "destination": "/api/admin/[action]?action=:action"
+      "destination": "/api/admin?action=:action"
     },
     {
       "source": "/api/media/:action",
-      "destination": "/api/media/[action]?action=:action"
+      "destination": "/api/media?action=:action"
     },
     {
       "source": "/robots.txt",

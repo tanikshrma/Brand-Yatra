@@ -4,8 +4,8 @@ import {
   handleMediaSignRequest,
   handleMediaSignedUrlRequest,
   handleMediaVisibilityRequest,
-} from '../../src/server/cloudinary.ts';
-import { logServerAdminDiagnostic } from '../../src/server/shared.ts';
+} from '../src/server/cloudinary.ts';
+import { logServerAdminDiagnostic } from '../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -59,9 +59,13 @@ function resolveAction(req: ServerlessRequest): string {
   }
   if (req.url) {
     try {
-      const pathname = new URL(req.url, 'http://localhost').pathname;
-      const match = pathname.match(/\/api\/media\/([^/]+)\/?$/);
-      if (match?.[1]) {
+      const parsed = new URL(req.url, 'http://localhost');
+      const queryAction = parsed.searchParams.get('action');
+      if (queryAction?.trim()) {
+        return queryAction.trim().toLowerCase();
+      }
+      const match = parsed.pathname.match(/\/api\/media\/([^/]+)\/?$/);
+      if (match?.[1] && match[1] !== '[action]') {
         return decodeURIComponent(match[1]).trim().toLowerCase();
       }
     } catch {
@@ -123,7 +127,7 @@ export default async function handler(
   }
 
   try {
-    const authHeader = req.headers.authorization ?? req.headers.Authorization;
+    const authHeader = req.headers?.authorization ?? req.headers?.Authorization;
     const body = parseJsonBody(req.body);
 
     let result: { statusCode: number; payload: Record<string, unknown> };

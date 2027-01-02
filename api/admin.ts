@@ -1,10 +1,9 @@
-import { handleAdminSeedRequest } from '../../src/server/seed.ts';
 import {
   bootstrapSuperAdmin,
   logServerAdminDiagnostic,
   syncAdminClaims,
   verifyFirebaseBearerToken,
-} from '../../src/server/shared.ts';
+} from '../src/server/shared.ts';
 
 interface ServerlessRequest {
   method?: string;
@@ -62,9 +61,13 @@ function resolveAction(req: ServerlessRequest): string {
   }
   if (req.url) {
     try {
-      const pathname = new URL(req.url, 'http://localhost').pathname;
-      const match = pathname.match(/\/api\/admin\/([^/]+)\/?$/);
-      if (match?.[1]) {
+      const parsed = new URL(req.url, 'http://localhost');
+      const queryAction = parsed.searchParams.get('action');
+      if (queryAction?.trim()) {
+        return queryAction.trim().toLowerCase();
+      }
+      const match = parsed.pathname.match(/\/api\/admin\/([^/]+)\/?$/);
+      if (match?.[1] && match[1] !== '[action]') {
         return decodeURIComponent(match[1]).trim().toLowerCase();
       }
     } catch {
@@ -111,7 +114,7 @@ export default async function handler(
   }
 
   try {
-    const authHeader = req.headers.authorization ?? req.headers.Authorization;
+    const authHeader = req.headers?.authorization ?? req.headers?.Authorization;
     const body = parseJsonBody(req.body);
 
     let result: { statusCode: number; payload: Record<string, unknown> };
@@ -125,9 +128,11 @@ export default async function handler(
       case 'claims':
         result = await syncAdminClaims(authHeader, body);
         break;
-      case 'seed':
+      case 'seed': {
+        const { handleAdminSeedRequest } = await import('../src/server/seed.ts');
         result = await handleAdminSeedRequest(authHeader, body);
         break;
+      }
     }
 
     res.status(result.statusCode).json(result.payload);
