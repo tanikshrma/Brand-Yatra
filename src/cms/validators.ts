@@ -8,7 +8,7 @@ import {
   type PublishStatus,
   type SiteConfigBundle,
   type SiteConfigKey,
-} from './types';
+} from './types.ts';
 
 /**
  * Pure validation constants synchronized verbatim with `firebase-blueprint.json`

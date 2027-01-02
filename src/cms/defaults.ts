@@ -1,22 +1,22 @@
-import { ARTICLES_DATA } from '../data/articles';
-import { CLIENTS_DATA } from '../data/clients';
-import { BRAND_IMAGES } from '../data/images';
-import { PROJECTS_DATA } from '../data/projects';
-import { SERVICES_LIST } from '../data/services';
+import { ARTICLES_DATA } from '../data/articles.ts';
+import { CLIENTS_DATA } from '../data/clients.ts';
+import { BRAND_IMAGES } from '../data/images.ts';
+import { PROJECTS_DATA } from '../data/projects.ts';
+import { SERVICES_LIST } from '../data/services.ts';
 import {
   HERO_STATS,
   INSIGHTS_ARTICLES,
   NAV_ITEMS,
   SITE_CONFIG,
   WHY_BENEFITS,
-} from '../data/site';
+} from '../data/site.ts';
 import type {
   CmsArticleRecord,
   CmsClientRecord,
   CmsProjectRecord,
   CmsServiceRecord,
   SiteConfigBundle,
-} from './types';
+} from './types.ts';
 
 export const DEFAULT_SITE_CONFIG: SiteConfigBundle = {
   global: {

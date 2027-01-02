@@ -4,7 +4,7 @@ import {
   DEFAULT_PROJECTS,
   DEFAULT_SERVICES,
   DEFAULT_SITE_CONFIG,
-} from './defaults';
+} from './defaults.ts';
 import {
   SITE_CONFIG_KEYS,
   type CmsArticleRecord,
@@ -14,7 +14,7 @@ import {
   type PageRecord,
   type SiteConfigBundle,
   type SiteConfigKey,
-} from './types';
+} from './types.ts';
 import {
   stripUndefinedDeep,
   validateArticleRecord,
@@ -24,7 +24,7 @@ import {
   validateServiceRecord,
   validateSiteConfigPayload,
   type ValidationResult,
-} from './validators';
+} from './validators.ts';
 
 export const SEED_VERSION = 1;
 
