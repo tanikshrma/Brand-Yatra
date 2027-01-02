@@ -247,13 +247,13 @@ export function SelectedClients() {
             );
           })}
 
-          {hasMoreClients && !showAll && (
+          {hasMoreClients && (
             <button
               type="button"
               onClick={handleToggleShowAll}
               aria-expanded={showAll}
               aria-controls="clients-logo-matrix"
-              data-stagger-item=""
+              {...(showAll ? { 'data-extra-client': 'true' } : { 'data-stagger-item': '' })}
               className="group relative flex flex-col items-center justify-center text-center border-r border-b border-[#0D0D0D]/10 bg-[#FAF9F5] px-5 py-7 sm:px-7 sm:py-9 lg:px-8 lg:py-10 min-h-[172px] sm:min-h-[196px] lg:min-h-[212px] transition-colors duration-200 hover:bg-[#0D0D0D] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F8C311] cursor-pointer"
             >
               <span
@@ -261,41 +261,30 @@ export function SelectedClients() {
                 className="pointer-events-none absolute top-0 inset-x-0 h-[2px] bg-[#F8C311] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
               />
               <span className="font-heading text-[28px] sm:text-[32px] lg:text-[34px] leading-[1.02] tracking-[0.03em] uppercase text-[#0D0D0D] transition-colors duration-200 group-hover:text-[#F8C311]">
-                See All Clients
+                {showAll ? 'Show Less' : 'See All Clients'}
               </span>
               <span className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-semibold tracking-[0.14em] uppercase text-[#0D0D0D]/60 transition-colors duration-200 group-hover:text-white/80">
-                <span>+{remainingCount} more</span>
-                <ArrowRight
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1"
-                />
+                {showAll ? (
+                  <>
+                    <span>Collapse list</span>
+                    <ArrowUp
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-y-0.5"
+                    />
+                  </>
+                ) : (
+                  <>
+                    <span>+{remainingCount} more</span>
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1"
+                    />
+                  </>
+                )}
               </span>
             </button>
           )}
         </div>
-
-        {/* Clean Collapse Bar Shown Only After Expanding */}
-        {hasMoreClients && showAll && (
-          <div className="mt-10 sm:mt-12 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <p className="text-[12.5px] font-medium tracking-[0.1em] uppercase text-[#0D0D0D]/55 tabular-nums">
-              Showing all {displayedClients.length} clients
-            </p>
-
-            <button
-              type="button"
-              onClick={handleToggleShowAll}
-              aria-expanded={showAll}
-              aria-controls="clients-logo-matrix"
-              className="group inline-flex items-center gap-3 px-7 py-3.5 bg-[#0D0D0D] text-white text-[12px] font-semibold tracking-[0.16em] uppercase transition-colors duration-200 hover:bg-[#F8C311] hover:text-[#0D0D0D] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311] cursor-pointer"
-            >
-              <span>Show Less</span>
-              <ArrowUp
-                aria-hidden="true"
-                className="w-4 h-4 transition-transform duration-200 group-hover:-translate-y-0.5"
-              />
-            </button>
-          </div>
-        )}
       </div>
     </section>
   );
