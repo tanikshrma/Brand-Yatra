@@ -122,12 +122,37 @@ function timestampToMs(val: unknown): number {
   return 0;
 }
 
-function stripTimestampsForWrite<T extends Record<string, unknown>>(record: T): Omit<T, 'createdAtMs' | 'updatedAtMs' | 'timestampMs'> {
+function omitRawTimestampFields(raw: Record<string, unknown>): Record<string, unknown> {
+  const clone = { ...raw };
+  delete clone.createdAt;
+  delete clone.updatedAt;
+  delete clone.timestamp;
+  return clone;
+}
+
+function stripTimestampsForWrite<T extends Record<string, unknown>>(
+  record: T
+): Omit<T, 'createdAt' | 'updatedAt' | 'timestamp' | 'createdAtMs' | 'updatedAtMs' | 'timestampMs'> {
   const clone = { ...record };
+  delete clone.createdAt;
+  delete clone.updatedAt;
+  delete clone.timestamp;
   delete clone.createdAtMs;
   delete clone.updatedAtMs;
   delete clone.timestampMs;
-  return stripUndefinedDeep(clone) as Omit<T, 'createdAtMs' | 'updatedAtMs' | 'timestampMs'>;
+  return stripUndefinedDeep(clone) as Omit<
+    T,
+    'createdAt' | 'updatedAt' | 'timestamp' | 'createdAtMs' | 'updatedAtMs' | 'timestampMs'
+  >;
+}
+
+function omitImmutableKey<T extends Record<string, unknown>>(
+  record: T,
+  key: 'id' | 'slug'
+): Record<string, unknown> {
+  const clone: Record<string, unknown> = { ...record };
+  delete clone[key];
+  return clone;
 }
 
 function isPermissionDeniedError(error: unknown): boolean {
@@ -252,7 +277,7 @@ export async function listPublishedServices(
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsServiceRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsServiceRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -279,7 +304,7 @@ export async function listPublishedProjects(
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsProjectRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsProjectRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -306,7 +331,7 @@ export async function listPublishedArticles(
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsArticleRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsArticleRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -333,7 +358,7 @@ export async function listPublishedClients(
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsClientRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsClientRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -361,7 +386,7 @@ export async function listPublicTestimonials(
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as TestimonialRecord),
+          ...(omitRawTimestampFields(raw) as unknown as TestimonialRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -382,7 +407,7 @@ export async function getPublishedPage(slug: string): Promise<PageRecord | null>
     const raw = snap.data();
     if (raw.status !== 'published') return null;
     return {
-      ...(raw as unknown as PageRecord),
+      ...(omitRawTimestampFields(raw) as unknown as PageRecord),
       createdAtMs: timestampToMs(raw.createdAt),
       updatedAtMs: timestampToMs(raw.updatedAt),
     };
@@ -562,7 +587,7 @@ export async function listAllPages(): Promise<PageRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as PageRecord),
+          ...(omitRawTimestampFields(raw) as unknown as PageRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -582,7 +607,7 @@ export async function getPageDraft(slug: string): Promise<PageDraftDocument | nu
     if (!snap.exists()) return null;
     const raw = snap.data();
     return {
-      ...(raw as unknown as PageDraftDocument),
+      ...(omitRawTimestampFields(raw) as unknown as PageDraftDocument),
       updatedAtMs: timestampToMs(raw.updatedAt),
     };
   } catch (err) {
@@ -633,7 +658,7 @@ export async function savePage(
       });
     } else {
       await updateDoc(ref, {
-        ...clean,
+        ...omitImmutableKey(clean, 'slug'),
         updatedAt: serverTimestamp(),
       });
     }
@@ -680,7 +705,7 @@ export async function listAllServices(): Promise<CmsServiceRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsServiceRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsServiceRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -705,7 +730,7 @@ export async function saveService(
     if (isNew) {
       await setDoc(ref, { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     } else {
-      await updateDoc(ref, { ...clean, updatedAt: serverTimestamp() });
+      await updateDoc(ref, { ...omitImmutableKey(clean, 'slug'), updatedAt: serverTimestamp() });
     }
     clearPublicCmsCache();
     await logActivity(actor, {
@@ -750,7 +775,7 @@ export async function listAllProjects(): Promise<CmsProjectRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsProjectRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsProjectRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -775,7 +800,7 @@ export async function saveProject(
     if (isNew) {
       await setDoc(ref, { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     } else {
-      await updateDoc(ref, { ...clean, updatedAt: serverTimestamp() });
+      await updateDoc(ref, { ...omitImmutableKey(clean, 'slug'), updatedAt: serverTimestamp() });
     }
     clearPublicCmsCache();
     await logActivity(actor, {
@@ -820,7 +845,7 @@ export async function listAllArticles(): Promise<CmsArticleRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsArticleRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsArticleRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -845,7 +870,7 @@ export async function saveArticle(
     if (isNew) {
       await setDoc(ref, { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     } else {
-      await updateDoc(ref, { ...clean, updatedAt: serverTimestamp() });
+      await updateDoc(ref, { ...omitImmutableKey(clean, 'slug'), updatedAt: serverTimestamp() });
     }
     clearPublicCmsCache();
     const action: ActivityAction =
@@ -898,7 +923,7 @@ export async function listAllClients(): Promise<CmsClientRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as CmsClientRecord),
+          ...(omitRawTimestampFields(raw) as unknown as CmsClientRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -923,7 +948,7 @@ export async function saveClient(
     if (isNew) {
       await setDoc(ref, { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     } else {
-      await updateDoc(ref, { ...clean, updatedAt: serverTimestamp() });
+      await updateDoc(ref, { ...omitImmutableKey(clean, 'id'), updatedAt: serverTimestamp() });
     }
     clearPublicCmsCache();
     await logActivity(actor, {
@@ -968,7 +993,7 @@ export async function listAllTestimonials(): Promise<TestimonialRecord[]> {
       .map((d) => {
         const raw = d.data();
         return {
-          ...(raw as unknown as TestimonialRecord),
+          ...(omitRawTimestampFields(raw) as unknown as TestimonialRecord),
           createdAtMs: timestampToMs(raw.createdAt),
           updatedAtMs: timestampToMs(raw.updatedAt),
         };
@@ -993,7 +1018,7 @@ export async function saveTestimonial(
     if (isNew) {
       await setDoc(ref, { ...clean, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
     } else {
-      await updateDoc(ref, { ...clean, updatedAt: serverTimestamp() });
+      await updateDoc(ref, { ...omitImmutableKey(clean, 'id'), updatedAt: serverTimestamp() });
     }
     clearPublicCmsCache();
     await logActivity(actor, {
@@ -1039,7 +1064,7 @@ export async function listLeads(): Promise<LeadRecord[]> {
     return snap.docs.map((d) => {
       const raw = d.data();
       return {
-        ...(raw as unknown as LeadRecord),
+        ...(omitRawTimestampFields(raw) as unknown as LeadRecord),
         id: d.id,
         createdAtMs: timestampToMs(raw.createdAt),
         updatedAtMs: timestampToMs(raw.updatedAt),
@@ -1115,7 +1140,7 @@ export async function listMediaAssets(): Promise<MediaAssetRecord[]> {
     return snap.docs.map((d) => {
       const raw = d.data();
       return {
-        ...(raw as unknown as MediaAssetRecord),
+        ...(omitRawTimestampFields(raw) as unknown as MediaAssetRecord),
         id: d.id,
         createdAtMs: timestampToMs(raw.createdAt),
         updatedAtMs: timestampToMs(raw.updatedAt),
