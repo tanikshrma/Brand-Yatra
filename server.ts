@@ -27,6 +27,7 @@ import { handleScheduledPublishCron } from './src/server/cron.ts';
 import { handleAdminSeedRequest } from './src/server/seed.ts';
 import {
   handleAdminInviteAcceptRequest,
+  handleAdminInviteDeleteRequest,
   handleAdminInviteRequest,
 } from './src/server/invite.ts';
 
@@ -138,6 +139,15 @@ async function createServer() {
   app.all('/api/admin/invite-accept', async (req: Request, res: Response) => {
     if (rejectNonPost(req, res)) return;
     const result = await handleAdminInviteAcceptRequest(
+      req.headers.authorization,
+      req.body ?? {}
+    );
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/admin/invite-delete', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleAdminInviteDeleteRequest(
       req.headers.authorization,
       req.body ?? {}
     );

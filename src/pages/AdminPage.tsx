@@ -206,12 +206,21 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
     }
   }, [activeTab, authReady, isAdmin, isSuperAdmin]);
 
+  const actor = useMemo<CmsActor | null>(() => {
+    if (!adminProfile || !verifiedRole) return null;
+    return {
+      uid: adminProfile.uid,
+      email: adminProfile.email,
+      role: verifiedRole,
+    };
+  }, [adminProfile, verifiedRole]);
+
   const themeContextValue = useMemo(
     () => ({ theme, t: themeTokens, toggleTheme }),
     [theme, themeTokens]
   );
 
-  if (!authReady || !isAdmin || !adminProfile || !verifiedRole) {
+  if (!authReady || !isAdmin || !adminProfile || !verifiedRole || !actor) {
     return (
       <ToastProvider>
         <AdminThemeContext.Provider value={themeContextValue}>
@@ -220,12 +229,6 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
       </ToastProvider>
     );
   }
-
-  const actor: CmsActor = {
-    uid: adminProfile.uid,
-    email: adminProfile.email,
-    role: verifiedRole,
-  };
 
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin);
   const currentEntry = visibleNavItems.find((item) => item.id === activeTab) || visibleNavItems[0];

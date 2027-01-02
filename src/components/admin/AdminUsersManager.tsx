@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import {
   listAdminInvites,
   listAdmins,
+  subscribeAdminInvites,
+  subscribeAdmins,
   updateAdminUser,
   type CmsActor,
 } from '../../cms/repository';
@@ -13,6 +15,7 @@ import {
   AdminEmptyState,
   AdminErrorState,
   AdminLoadingRows,
+  ConfirmDialog,
   Field,
   Modal,
   SectionHeader,
@@ -52,7 +55,7 @@ type AdminDirectoryRow =
     };
 
 function resolveInviteStatus(invite: AdminInviteRecord, nowMs: number): AdminDirectoryStatus {
-  if (invite.status === 'accepted') return 'Active';
+  if (invite.status === 'accepted' || invite.acceptedByUid || invite.acceptedAtMs) return 'Active';
   if (invite.status === 'revoked') return 'Deactivated';
   if (invite.status === 'expired') return 'Expired';
   if (invite.expiresAtMs && invite.expiresAtMs <= nowMs) return 'Expired';
@@ -82,8 +85,15 @@ export function AdminUsersManager({
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  const stableActor = useMemo<CmsActor>(
+    () => ({ uid: actor.uid, email: actor.email, role: actor.role }),
+    [actor.uid, actor.email, actor.role]
+  );
+
   const [editing, setEditing] = useState<AdminUserRecord | null>(null);
   const [syncingUid, setSyncingUid] = useState<string | null>(null);
+  const [deletingInvite, setDeletingInvite] = useState<AdminInviteRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     if (!isSuperAdmin) return;
@@ -91,8 +101,8 @@ export function AdminUsersManager({
     setError(null);
     try {
       const [adminsResult, invitesResult] = await Promise.allSettled([
-        listAdmins(actor),
-        listAdminInvites(actor),
+        listAdmins(stableActor),
+        listAdminInvites(stableActor),
       ]);
 
       const errs: string[] = [];
@@ -116,20 +126,73 @@ export function AdminUsersManager({
     } finally {
       setLoading(false);
     }
-  }, [actor, isSuperAdmin]);
+  }, [stableActor, isSuperAdmin]);
 
+  /* Real-time listeners so accepted or deleted invitations update automatically without manual reload */
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!isSuperAdmin) return;
+    setLoading(true);
+    setError(null);
+
+    let adminsReady = false;
+    let invitesReady = false;
+    let adminsErr: string | null = null;
+    let invitesErr: string | null = null;
+
+    const syncStatus = () => {
+      if (adminsReady && invitesReady) {
+        setLoading(false);
+      }
+      const errs = [adminsErr, invitesErr].filter(Boolean) as string[];
+      setError(errs.length > 0 ? errs.join(' ') : null);
+    };
+
+    const unsubAdmins = subscribeAdmins(
+      stableActor,
+      (items) => {
+        adminsReady = true;
+        adminsErr = null;
+        setAdmins(items);
+        syncStatus();
+      },
+      (err) => {
+        adminsReady = true;
+        adminsErr = extractErrorMessage(err, 'Unable to load registered administrators.');
+        syncStatus();
+      }
+    );
+
+    const unsubInvites = subscribeAdminInvites(
+      stableActor,
+      (items) => {
+        invitesReady = true;
+        invitesErr = null;
+        setInvites(items);
+        syncStatus();
+      },
+      (err) => {
+        invitesReady = true;
+        invitesErr = extractErrorMessage(err, 'Unable to load administrator invitations.');
+        syncStatus();
+      }
+    );
+
+    return () => {
+      unsubAdmins();
+      unsubInvites();
+    };
+  }, [stableActor, isSuperAdmin]);
 
   const rows = useMemo<AdminDirectoryRow[]>(() => {
     const nowMs = Date.now();
     const adminEmails = new Set<string>();
+    const adminUids = new Set<string>();
     const combined: AdminDirectoryRow[] = [];
 
     for (const admin of admins) {
       const normalizedEmail = (admin.email || '').trim().toLowerCase();
       if (normalizedEmail) adminEmails.add(normalizedEmail);
+      if (admin.uid) adminUids.add(admin.uid);
       combined.push({
         kind: 'admin',
         key: `admin:${admin.uid}`,
@@ -147,12 +210,18 @@ export function AdminUsersManager({
       const normalizedEmail = (invite.email || '').trim().toLowerCase();
       if (!normalizedEmail) continue;
       /* Once the invited user accepts and exists in admins, show only their admin record */
-      if (adminEmails.has(normalizedEmail) || seenInviteEmails.has(normalizedEmail)) continue;
+      if (
+        adminEmails.has(normalizedEmail) ||
+        (invite.acceptedByUid && adminUids.has(invite.acceptedByUid)) ||
+        seenInviteEmails.has(normalizedEmail)
+      ) {
+        continue;
+      }
       seenInviteEmails.add(normalizedEmail);
 
       combined.push({
         kind: 'invite',
-        key: `invite:${normalizedEmail}`,
+        key: `invite:${invite.id || normalizedEmail}`,
         displayName: invite.displayName || normalizedEmail,
         email: normalizedEmail,
         role: invite.role,
@@ -283,11 +352,55 @@ export function AdminUsersManager({
     }
   };
 
+  const handleDeleteInvite = async () => {
+    if (!deletingInvite) return;
+    const targetEmail = deletingInvite.email.trim().toLowerCase();
+    setDeleting(true);
+    try {
+      const token = await auth?.currentUser?.getIdToken(true);
+      if (!token) {
+        throw new Error('Your session has expired. Please sign in again.');
+      }
+
+      const res = await fetch('/api/admin/invite-delete', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: targetEmail,
+          ...(deletingInvite.id ? { docId: deletingInvite.id } : {}),
+        }),
+      });
+
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok) {
+        throw new Error(data?.message || `Failed to delete invitation (HTTP ${res.status}).`);
+      }
+
+      setInvites((prev) =>
+        prev.filter((item) => item.email.trim().toLowerCase() !== targetEmail)
+      );
+      pushToast(data.message || `Invitation request for ${targetEmail} deleted.`, 'success');
+      setDeletingInvite(null);
+      await load();
+    } catch (err) {
+      pushToast(extractErrorMessage(err, 'Unable to delete invitation request.'), 'error');
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const handleSaveAdmin = async () => {
     if (!editing) return;
     setSaving(true);
     try {
-      await updateAdminUser(actor, editing.uid, {
+      await updateAdminUser(stableActor, editing.uid, {
         displayName: editing.displayName.trim(),
         role: editing.role,
         active: editing.active,
@@ -385,15 +498,30 @@ export function AdminUsersManager({
                         </AdminButton>
                       </div>
                     ) : (
-                      <span className={`text-xs ${t.textSubtle}`}>
-                        {row.status === 'Pending Invitation'
-                          ? row.expiresAtMs
-                            ? `Expires ${formatAdminDate(row.expiresAtMs)}`
-                            : 'Awaiting acceptance'
-                          : row.status === 'Expired'
-                            ? 'Invitation expired'
-                            : 'Inactive invite'}
-                      </span>
+                      <div className="inline-flex items-center gap-3">
+                        <span className={`text-xs ${t.textSubtle}`}>
+                          {row.status === 'Pending Invitation'
+                            ? row.expiresAtMs
+                              ? `Expires ${formatAdminDate(row.expiresAtMs)}`
+                              : 'Awaiting acceptance'
+                            : row.status === 'Expired'
+                              ? 'Invitation expired'
+                              : row.status === 'Active'
+                                ? 'Accepted'
+                                : 'Inactive invite'}
+                        </span>
+                        <AdminButton
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setDeletingInvite(row.invite)}
+                          disabled={deleting && deletingInvite?.email === row.invite.email}
+                          className="text-[#F87171] hover:text-[#FCA5A5]"
+                          aria-label={`Delete invitation for ${row.email}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </AdminButton>
+                      </div>
                     )}
                   </td>
                 </tr>
@@ -512,12 +640,28 @@ export function AdminUsersManager({
               label="Account Active"
               description="Deactivating immediately blocks CMS access and revokes claims on sync."
               checked={editing.active}
-              disabled={editing.uid === actor.uid}
+              disabled={editing.uid === stableActor.uid}
               onChange={(active) => setEditing({ ...editing, active })}
             />
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deletingInvite)}
+        title="Delete Invitation Request"
+        message={
+          deletingInvite
+            ? `Permanently delete the administrator invitation for ${deletingInvite.email}? The existing invitation link will immediately stop working, and you can send a new invite later.`
+            : ''
+        }
+        confirmLabel="Delete Request"
+        busy={deleting}
+        onConfirm={handleDeleteInvite}
+        onCancel={() => {
+          if (!deleting) setDeletingInvite(null);
+        }}
+      />
     </div>
   );
 }

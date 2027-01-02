@@ -20,7 +20,14 @@ interface ServerlessResponse {
   setHeader: (key: string, value: string) => void;
 }
 
-type AdminAction = 'verify' | 'bootstrap' | 'claims' | 'seed' | 'invite' | 'invite-accept';
+type AdminAction =
+  | 'verify'
+  | 'bootstrap'
+  | 'claims'
+  | 'seed'
+  | 'invite'
+  | 'invite-accept'
+  | 'invite-delete';
 
 const ACTION_CONFIG: Record<
   AdminAction,
@@ -61,6 +68,12 @@ const ACTION_CONFIG: Record<
     errorCode: 'UNHANDLED_INVITE_ACCEPT_ERROR',
     errorMessage:
       'Unexpected server error while accepting administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+  },
+  'invite-delete': {
+    route: '/api/admin/invite-delete',
+    errorCode: 'UNHANDLED_INVITE_DELETE_ERROR',
+    errorMessage:
+      'Unexpected server error while deleting administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
   },
 };
 
@@ -158,6 +171,11 @@ export default async function handler(
       case 'invite-accept': {
         const { handleAdminInviteAcceptRequest } = await import('../src/server/invite.ts');
         result = await handleAdminInviteAcceptRequest(authHeader, body);
+        break;
+      }
+      case 'invite-delete': {
+        const { handleAdminInviteDeleteRequest } = await import('../src/server/invite.ts');
+        result = await handleAdminInviteDeleteRequest(authHeader, body);
         break;
       }
     }

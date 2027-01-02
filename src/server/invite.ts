@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { FieldValue, Timestamp, type DocumentReference } from 'firebase-admin/firestore';
 import { createTransport } from 'nodemailer';
 import {
   escapeXmlOrHtml,
@@ -873,8 +873,26 @@ export async function handleAdminInviteAcceptRequest(
       | { ok: true; role: InviteAdminRole; displayName: string }
       | { ok: false; statusCode: number; code: string; message: string }
     >(async (tx) => {
-      const inviteRef = firestore.doc(`adminInvites/${verifiedEmail}`);
-      const inviteSnap = await tx.get(inviteRef);
+      let inviteRef = firestore.doc(`adminInvites/${verifiedEmail}`);
+      let inviteSnap = await tx.get(inviteRef);
+      const matchingInviteQuery = firestore
+        .collection('adminInvites')
+        .where('email', '==', verifiedEmail)
+        .limit(10);
+      const matchingInviteSnaps = await tx.get(matchingInviteQuery);
+
+      if (!inviteSnap.exists && !matchingInviteSnaps.empty) {
+        /* Fallback for legacy docs whose ID wasn't lowercased */
+        const activeMatch =
+          matchingInviteSnaps.docs.find((d) => {
+            const dData = d.data() || {};
+            const st = typeof dData.status === 'string' ? dData.status : '';
+            return dData.active === true && st !== 'revoked' && st !== 'accepted';
+          }) || matchingInviteSnaps.docs[0];
+        inviteRef = activeMatch.ref;
+        inviteSnap = activeMatch;
+      }
+
       if (!inviteSnap.exists) {
         return {
           ok: false,
@@ -984,13 +1002,23 @@ export async function handleAdminInviteAcceptRequest(
         });
       }
 
-      tx.update(inviteRef, {
+      const acceptedUpdate = {
         active: false,
         status: 'accepted',
         acceptedByUid: decoded.uid,
         acceptedAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
-      });
+      };
+      tx.update(inviteRef, acceptedUpdate);
+
+      /* Ensure any duplicate invite docs for this same email are also marked accepted */
+      for (const extraDoc of matchingInviteSnaps.docs) {
+        if (extraDoc.ref.path === inviteRef.path) continue;
+        const extraData = extraDoc.data() || {};
+        if (extraData.status !== 'accepted' || extraData.active === true) {
+          tx.update(extraDoc.ref, acceptedUpdate);
+        }
+      }
 
       const logRef = firestore.collection('activity_logs').doc();
       tx.set(logRef, {
@@ -1081,4 +1109,174 @@ export async function handleAdminInviteAcceptRequest(
       message: `Invitation accepted! Your ${formatRoleLabel(acceptedRole)} access is now active.`,
     },
   };
+}
+
+function isSafeInviteDocId(docId: string): boolean {
+  return (
+    docId.length >= 1 &&
+    docId.length <= 200 &&
+    !docId.includes('/') &&
+    !docId.includes('\\') &&
+    !docId.includes('..') &&
+    docId !== '.' &&
+    !docId.includes('\0')
+  );
+}
+
+export async function handleAdminInviteDeleteRequest(
+  authHeader: string | string[] | undefined,
+  rawBody: unknown
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const caller = await requireVerifiedAdmin(authHeader, {
+    requiredRole: 'super_admin',
+    route: '/api/admin/invite-delete',
+  });
+  if (!caller.ok) {
+    return { statusCode: caller.statusCode, payload: caller.payload };
+  }
+
+  const bodyObj =
+    rawBody && typeof rawBody === 'object'
+      ? (rawBody as Record<string, unknown>)
+      : {};
+  const emailKey =
+    typeof bodyObj.email === 'string' ? bodyObj.email.trim().toLowerCase() : '';
+  const rawDocId =
+    typeof bodyObj.docId === 'string' ? bodyObj.docId.trim() : '';
+
+  if (!emailKey || emailKey.length < 5 || emailKey.length > 180 || !EMAIL_REGEX.test(emailKey)) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_EMAIL',
+        message: 'A valid invitation email address is required.',
+      },
+    };
+  }
+
+  if (rawDocId && !isSafeInviteDocId(rawDocId)) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_INVITE_ID',
+        message: 'Invalid invitation document identifier.',
+      },
+    };
+  }
+
+  const init = resolveAdminApp('/api/admin/invite-delete');
+  if (!init.ok) {
+    return {
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        message: init.message,
+      },
+    };
+  }
+
+  const firestore = getFirestoreForAdmin(init.app, init.meta.databaseId);
+
+  try {
+    const refsToDelete = new Map<string, DocumentReference>();
+
+    const canonicalRef = firestore.doc(`adminInvites/${emailKey}`);
+    const canonicalSnap = await canonicalRef.get();
+    if (canonicalSnap.exists) {
+      refsToDelete.set(canonicalRef.path, canonicalRef);
+    }
+
+    if (rawDocId && rawDocId !== emailKey) {
+      const explicitRef = firestore.doc(`adminInvites/${rawDocId}`);
+      const explicitSnap = await explicitRef.get();
+      if (explicitSnap.exists) {
+        const explicitData = explicitSnap.data() || {};
+        const explicitEmail =
+          typeof explicitData.email === 'string'
+            ? explicitData.email.trim().toLowerCase()
+            : explicitSnap.id.trim().toLowerCase();
+        if (explicitEmail === emailKey || explicitSnap.id.trim().toLowerCase() === emailKey) {
+          refsToDelete.set(explicitRef.path, explicitRef);
+        }
+      }
+    }
+
+    const matchingSnap = await firestore
+      .collection('adminInvites')
+      .where('email', '==', emailKey)
+      .limit(20)
+      .get();
+    for (const d of matchingSnap.docs) {
+      refsToDelete.set(d.ref.path, d.ref);
+    }
+
+    if (refsToDelete.size === 0) {
+      return {
+        statusCode: 404,
+        payload: {
+          ok: false,
+          code: 'INVITE_NOT_FOUND',
+          message: `No invitation request was found for ${emailKey}.`,
+        },
+      };
+    }
+
+    const batch = firestore.batch();
+    for (const ref of refsToDelete.values()) {
+      batch.delete(ref);
+    }
+    const logRef = firestore.collection('activity_logs').doc();
+    batch.set(logRef, {
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorRole: caller.role,
+      action: 'delete',
+      entityType: 'admin_invite',
+      entityId: emailKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+      summary: `Deleted ${refsToDelete.size} invitation record(s) for ${emailKey}.`,
+      timestamp: FieldValue.serverTimestamp(),
+    });
+    await batch.commit();
+
+    console.info(
+      JSON.stringify({
+        scope: 'brand-yatra-admin-api',
+        route: '/api/admin/invite-delete',
+        stage: 'invite_deleted',
+        status: 'deleted',
+        recipientDomain: extractEmailDomain(emailKey),
+        deletedCount: refsToDelete.size,
+      })
+    );
+
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        email: emailKey,
+        deletedCount: refsToDelete.size,
+        message: `Invitation request for ${emailKey} deleted.`,
+      },
+    };
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-delete',
+      stage: 'delete_invite',
+      code: 'INVITE_DELETE_FAILED',
+      error: err,
+      meta: init.meta,
+      extra: { recipientDomain: extractEmailDomain(emailKey) },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_DELETE_FAILED',
+        message: 'Unable to delete the invitation request right now. Please try again.',
+      },
+    };
+  }
 }

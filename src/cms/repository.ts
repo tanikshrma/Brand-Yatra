@@ -5,6 +5,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -1247,28 +1248,85 @@ export async function getAdminProfileByUid(uid: string): Promise<AdminUserRecord
   }
 }
 
+function mapAdminDoc(docId: string, raw: Record<string, unknown>): AdminUserRecord {
+  return {
+    uid: String(raw.uid || docId),
+    email: String(raw.email || '').trim().toLowerCase(),
+    displayName: String(raw.displayName || ''),
+    role: (raw.role === 'super_admin' ? 'super_admin' : 'editor') as AdminRole,
+    active: Boolean(raw.active),
+    addedBy: typeof raw.addedBy === 'string' ? raw.addedBy : undefined,
+    createdAtMs: timestampToMs(raw.createdAt),
+    updatedAtMs: timestampToMs(raw.updatedAt),
+  };
+}
+
+function mapAdminInviteDoc(docId: string, raw: Record<string, unknown>): AdminInviteRecord {
+  const email = String(raw.email || docId || '').trim().toLowerCase();
+  const expiresAtMs =
+    typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs)
+      ? raw.expiresAtMs
+      : timestampToMs(raw.expiresAt);
+  const acceptedAtMs = timestampToMs(raw.acceptedAt);
+  const acceptedByUid =
+    typeof raw.acceptedByUid === 'string' && raw.acceptedByUid.trim()
+      ? raw.acceptedByUid.trim()
+      : undefined;
+  const rawStatus = typeof raw.status === 'string' ? raw.status : undefined;
+  const status =
+    rawStatus === 'accepted' || acceptedByUid || acceptedAtMs > 0
+      ? 'accepted'
+      : rawStatus === 'pending' || rawStatus === 'expired' || rawStatus === 'revoked'
+        ? rawStatus
+        : undefined;
+
+  /* Explicitly omit tokenHash so invitation secrets are never exposed to client state */
+  return {
+    id: docId,
+    email,
+    displayName: String(raw.displayName || email),
+    role: (raw.role === 'super_admin' ? 'super_admin' : 'editor') as AdminRole,
+    active: Boolean(raw.active),
+    invitedBy: String(raw.invitedBy || ''),
+    status,
+    expiresAtMs: expiresAtMs > 0 ? expiresAtMs : undefined,
+    acceptedByUid,
+    acceptedAtMs: acceptedAtMs > 0 ? acceptedAtMs : undefined,
+    emailDelivered: typeof raw.emailDelivered === 'boolean' ? raw.emailDelivered : undefined,
+    createdAtMs: timestampToMs(raw.createdAt),
+    updatedAtMs: timestampToMs(raw.updatedAt),
+  };
+}
+
 export async function listAdmins(actor: CmsActor): Promise<AdminUserRecord[]> {
   assertConfigured();
   assertSuperAdmin(actor, 'listAdmins');
   const path = COLLECTIONS.admins;
   try {
     const snap = await getDocs(query(collection(db, path), limit(100)));
-    return snap.docs.map((d) => {
-      const raw = d.data();
-      return {
-        uid: String(raw.uid || d.id),
-        email: String(raw.email || ''),
-        displayName: String(raw.displayName || ''),
-        role: raw.role as AdminRole,
-        active: Boolean(raw.active),
-        addedBy: typeof raw.addedBy === 'string' ? raw.addedBy : undefined,
-        createdAtMs: timestampToMs(raw.createdAt),
-        updatedAtMs: timestampToMs(raw.updatedAt),
-      };
-    });
+    return snap.docs.map((d) => mapAdminDoc(d.id, d.data() as Record<string, unknown>));
   } catch (err) {
     return handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export function subscribeAdmins(
+  actor: CmsActor,
+  onData: (items: AdminUserRecord[]) => void,
+  onError: (err: unknown) => void
+): () => void {
+  assertConfigured();
+  assertSuperAdmin(actor, 'subscribeAdmins');
+  const q = query(collection(db, COLLECTIONS.admins), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => mapAdminDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    (err) => {
+      onError(err);
+    }
+  );
 }
 
 export async function listAdminInvites(actor: CmsActor): Promise<AdminInviteRecord[]> {
@@ -1277,40 +1335,29 @@ export async function listAdminInvites(actor: CmsActor): Promise<AdminInviteReco
   const path = COLLECTIONS.adminInvites;
   try {
     const snap = await getDocs(query(collection(db, path), limit(200)));
-    return snap.docs.map((d) => {
-      const raw = d.data();
-      const email = String(raw.email || d.id || '').trim().toLowerCase();
-      const expiresAtMs =
-        typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs)
-          ? raw.expiresAtMs
-          : timestampToMs(raw.expiresAt);
-      const rawStatus = typeof raw.status === 'string' ? raw.status : undefined;
-      const status =
-        rawStatus === 'pending' ||
-        rawStatus === 'accepted' ||
-        rawStatus === 'expired' ||
-        rawStatus === 'revoked'
-          ? rawStatus
-          : undefined;
-
-      /* Explicitly omit tokenHash so invitation secrets are never exposed to client state */
-      return {
-        email,
-        displayName: String(raw.displayName || email),
-        role: (raw.role === 'super_admin' ? 'super_admin' : 'editor') as AdminRole,
-        active: Boolean(raw.active),
-        invitedBy: String(raw.invitedBy || ''),
-        status,
-        expiresAtMs: expiresAtMs > 0 ? expiresAtMs : undefined,
-        acceptedByUid: typeof raw.acceptedByUid === 'string' ? raw.acceptedByUid : undefined,
-        emailDelivered: typeof raw.emailDelivered === 'boolean' ? raw.emailDelivered : undefined,
-        createdAtMs: timestampToMs(raw.createdAt),
-        updatedAtMs: timestampToMs(raw.updatedAt),
-      };
-    });
+    return snap.docs.map((d) => mapAdminInviteDoc(d.id, d.data() as Record<string, unknown>));
   } catch (err) {
     return handleFirestoreError(err, OperationType.LIST, path);
   }
+}
+
+export function subscribeAdminInvites(
+  actor: CmsActor,
+  onData: (items: AdminInviteRecord[]) => void,
+  onError: (err: unknown) => void
+): () => void {
+  assertConfigured();
+  assertSuperAdmin(actor, 'subscribeAdminInvites');
+  const q = query(collection(db, COLLECTIONS.adminInvites), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      onData(snap.docs.map((d) => mapAdminInviteDoc(d.id, d.data() as Record<string, unknown>)));
+    },
+    (err) => {
+      onError(err);
+    }
+  );
 }
 
 export async function saveAdminInvite(
