@@ -1,22 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
   ChevronLeft,
   ChevronRight,
-  Compass,
   ExternalLink,
   FileText,
   FolderKanban,
-  Globe,
   Image as ImageIcon,
   Inbox,
   LayoutDashboard,
-  LayoutTemplate,
   LogOut,
   Menu,
   MessageSquareQuote,
   Moon,
+  Search,
   SearchCheck,
   Settings,
   Shield,
@@ -30,8 +28,8 @@ import type { LeadRecord } from '../cms/types';
 import { useCms } from '../context/CmsContext';
 import { AdminAuthGate } from '../components/admin/AdminAuthGate';
 import { AdminOverview } from '../components/admin/AdminOverview';
+import { CommandPalette } from '../components/admin/CommandPalette';
 import { PagesManager } from '../components/admin/PagesManager';
-import { HomepageManager } from '../components/admin/HomepageManager';
 import { ProjectsManager } from '../components/admin/ProjectsManager';
 import { ServicesManager } from '../components/admin/ServicesManager';
 import { ArticlesManager } from '../components/admin/ArticlesManager';
@@ -40,7 +38,6 @@ import { TestimonialsManager } from '../components/admin/TestimonialsManager';
 import { LeadsManager } from '../components/admin/LeadsManager';
 import { MediaManager } from '../components/admin/MediaManager';
 import {
-  NavigationManager,
   SeoSettingsManager,
   WebsiteSettingsManager,
 } from '../components/admin/SiteSettingsManagers';
@@ -49,7 +46,7 @@ import { ActivityLogsManager } from '../components/admin/ActivityLogsManager';
 import {
   AdminThemeContext,
   ToastProvider,
-  formatAdminDateTime,
+  formatRelativeTime,
   getAdminTheme,
   type AdminTheme,
 } from '../components/admin/ui';
@@ -58,62 +55,55 @@ import { BrandLogo } from '../components/ui/BrandLogo';
 type AdminTabId =
   | 'dashboard'
   | 'pages'
-  | 'homepage'
-  | 'projects'
   | 'services'
+  | 'projects'
   | 'articles'
   | 'clients'
   | 'testimonials'
-  | 'leads'
   | 'media'
-  | 'navigation'
+  | 'leads'
   | 'seo'
-  | 'settings'
   | 'users'
-  | 'activity';
+  | 'activity'
+  | 'settings';
 
 interface NavEntry {
   id: AdminTabId;
   label: string;
-  group: 'Content' | 'Growth' | 'Configuration' | 'Administration';
+  group: 'WORKSPACE' | 'CONTENT' | 'BUSINESS' | 'SYSTEM';
   icon: typeof LayoutDashboard;
   superAdminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavEntry[] = [
-  { id: 'dashboard', label: 'Dashboard', group: 'Content', icon: LayoutDashboard },
-  { id: 'pages', label: 'Website Pages', group: 'Content', icon: FileText },
-  { id: 'homepage', label: 'Homepage Sections', group: 'Content', icon: LayoutTemplate },
-  { id: 'projects', label: 'Projects', group: 'Content', icon: FolderKanban },
-  { id: 'services', label: 'Services', group: 'Content', icon: Wrench },
-  { id: 'articles', label: 'Blog / Insights', group: 'Content', icon: FileText },
-  { id: 'clients', label: 'Clients', group: 'Growth', icon: Users },
-  { id: 'testimonials', label: 'Testimonials', group: 'Growth', icon: MessageSquareQuote },
-  { id: 'leads', label: 'Leads / Enquiries', group: 'Growth', icon: Inbox },
-  { id: 'media', label: 'Media Library', group: 'Growth', icon: ImageIcon },
-  { id: 'navigation', label: 'Navigation & Footer', group: 'Configuration', icon: Compass },
-  { id: 'seo', label: 'SEO Settings', group: 'Configuration', icon: SearchCheck },
-  { id: 'settings', label: 'Website Settings', group: 'Configuration', icon: Settings },
-  { id: 'users', label: 'Admin Users & Roles', group: 'Administration', icon: Shield, superAdminOnly: true },
-  { id: 'activity', label: 'Activity Logs', group: 'Administration', icon: Activity, superAdminOnly: true },
+  { id: 'dashboard', label: 'Overview', group: 'WORKSPACE', icon: LayoutDashboard },
+  { id: 'pages', label: 'Website Pages', group: 'CONTENT', icon: FileText },
+  { id: 'services', label: 'Services', group: 'CONTENT', icon: Wrench },
+  { id: 'projects', label: 'Projects', group: 'CONTENT', icon: FolderKanban },
+  { id: 'articles', label: 'Articles', group: 'CONTENT', icon: FileText },
+  { id: 'clients', label: 'Clients', group: 'CONTENT', icon: Users },
+  { id: 'testimonials', label: 'Testimonials', group: 'CONTENT', icon: MessageSquareQuote },
+  { id: 'media', label: 'Media Library', group: 'CONTENT', icon: ImageIcon },
+  { id: 'leads', label: 'Leads & Inquiries', group: 'BUSINESS', icon: Inbox },
+  { id: 'seo', label: 'SEO Manager', group: 'BUSINESS', icon: SearchCheck },
+  { id: 'users', label: 'Admin Users', group: 'SYSTEM', icon: Shield, superAdminOnly: true },
+  { id: 'activity', label: 'Activity Logs', group: 'SYSTEM', icon: Activity, superAdminOnly: true },
+  { id: 'settings', label: 'Settings', group: 'SYSTEM', icon: Settings },
 ];
 
-const NAV_GROUPS: Array<NavEntry['group']> = [
-  'Content',
-  'Growth',
-  'Configuration',
-  'Administration',
-];
+const NAV_GROUPS: Array<NavEntry['group']> = ['WORKSPACE', 'CONTENT', 'BUSINESS', 'SYSTEM'];
 
-function resolveInitialTab(): AdminTabId {
-  if (typeof window === 'undefined') return 'dashboard';
+function resolveInitialRoute(): { tab: AdminTabId; subTab?: string } {
+  if (typeof window === 'undefined') return { tab: 'dashboard' };
   const suffix = window.location.pathname
     .replace(/^\/admin\/?/, '')
     .split('/')[0]
     .trim()
     .toLowerCase();
+  if (suffix === 'homepage') return { tab: 'pages', subTab: 'homepage' };
+  if (suffix === 'navigation') return { tab: 'settings', subTab: 'navigation' };
   const valid = NAV_ITEMS.find((item) => item.id === suffix);
-  return valid ? valid.id : 'dashboard';
+  return { tab: valid ? valid.id : 'dashboard' };
 }
 
 export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }) {
@@ -126,19 +116,37 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
     logout,
   } = useCms();
 
+  const initialRoute = useMemo(() => resolveInitialRoute(), []);
+
   const [theme, setTheme] = useState<AdminTheme>(() => {
-    if (typeof window === 'undefined') return 'dark';
-    return window.localStorage.getItem('by_admin_theme') === 'light' ? 'light' : 'dark';
+    if (typeof window === 'undefined') return 'light';
+    const saved = window.localStorage.getItem('by_admin_theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+    return 'light';
   });
-  const [activeTab, setActiveTab] = useState<AdminTabId>(resolveInitialTab);
+  const [activeTab, setActiveTab] = useState<AdminTabId>(initialRoute.tab);
+  const [pagesSubTab, setPagesSubTab] = useState<string>(initialRoute.tab === 'pages' && initialRoute.subTab ? initialRoute.subTab : 'pages');
+  const [settingsSubTab, setSettingsSubTab] = useState<string>(initialRoute.tab === 'settings' && initialRoute.subTab ? initialRoute.subTab : 'general');
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [newLeads, setNewLeads] = useState<LeadRecord[]>([]);
+
+  const notifRef = useRef<HTMLDivElement | null>(null);
+  const profileRef = useRef<HTMLDivElement | null>(null);
 
   const themeTokens = useMemo(() => getAdminTheme(theme), [theme]);
 
-  const toggleTheme = () => {
+  const setAdminTheme = useCallback((next: AdminTheme) => {
+    setTheme(next);
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('by_admin_theme', next);
+    }
+  }, []);
+
+  const toggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next: AdminTheme = prev === 'dark' ? 'light' : 'dark';
       if (typeof window !== 'undefined') {
@@ -146,7 +154,7 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
       }
       return next;
     });
-  };
+  }, []);
 
   /* Keep robots strictly noindex across /admin */
   useEffect(() => {
@@ -161,7 +169,43 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
     robotsMeta.setAttribute('content', 'noindex, nofollow');
   }, []);
 
-  /* Load real recent "new" leads strictly for the notification popover */
+  /* Sync root scrollbar theme with Admin Dashboard dark/light mode */
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    root.dataset.adminTheme = theme;
+    return () => {
+      delete root.dataset.adminTheme;
+    };
+  }, [theme]);
+
+  /* Global Cmd/Ctrl+K shortcut for Command Palette */
+  useEffect(() => {
+    if (!isAdmin) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAdmin]);
+
+  /* Close top-bar popovers on outside click */
+  useEffect(() => {
+    if (!notifOpen && !profileOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (notifOpen && !notifRef.current?.contains(target)) setNotifOpen(false);
+      if (profileOpen && !profileRef.current?.contains(target)) setProfileOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [notifOpen, profileOpen]);
+
+  /* Load real recent "new" leads strictly for notifications popover */
   useEffect(() => {
     if (!isAdmin) {
       setNewLeads([]);
@@ -171,7 +215,7 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
     listLeads()
       .then((items) => {
         if (!active) return;
-        setNewLeads(items.filter((item) => item.status === 'new').slice(0, 5));
+        setNewLeads(items.filter((item) => item.status === 'new').slice(0, 6));
       })
       .catch(() => {
         if (active) setNewLeads([]);
@@ -182,18 +226,46 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
   }, [isAdmin, activeTab]);
 
   /* Sync sub-tab with browser URL cleanly */
-  const handleSelectTab = (tabId: string) => {
-    const entry = NAV_ITEMS.find((item) => item.id === tabId);
-    if (!entry) return;
-    if (entry.superAdminOnly && !isSuperAdmin) return;
-    setActiveTab(entry.id);
-    setMobileMenuOpen(false);
-    setNotifOpen(false);
-    const nextUrl = entry.id === 'dashboard' ? '/admin' : `/admin/${entry.id}`;
-    if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
-      window.history.replaceState({}, '', nextUrl);
-    }
-  };
+  const handleSelectTab = useCallback(
+    (tabId: string, opts?: { subTab?: string }) => {
+      if (tabId === 'homepage') {
+        setActiveTab('pages');
+        setPagesSubTab('homepage');
+        setMobileMenuOpen(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+        if (typeof window !== 'undefined' && window.location.pathname !== '/admin/homepage') {
+          window.history.replaceState({}, '', '/admin/homepage');
+        }
+        return;
+      }
+      if (tabId === 'navigation') {
+        setActiveTab('settings');
+        setSettingsSubTab('navigation');
+        setMobileMenuOpen(false);
+        setNotifOpen(false);
+        setProfileOpen(false);
+        if (typeof window !== 'undefined' && window.location.pathname !== '/admin/navigation') {
+          window.history.replaceState({}, '', '/admin/navigation');
+        }
+        return;
+      }
+      const entry = NAV_ITEMS.find((item) => item.id === tabId);
+      if (!entry) return;
+      if (entry.superAdminOnly && !isSuperAdmin) return;
+      setActiveTab(entry.id);
+      if (entry.id === 'pages' && opts?.subTab) setPagesSubTab(opts.subTab);
+      if (entry.id === 'settings' && opts?.subTab) setSettingsSubTab(opts.subTab);
+      setMobileMenuOpen(false);
+      setNotifOpen(false);
+      setProfileOpen(false);
+      const nextUrl = entry.id === 'dashboard' ? '/admin' : `/admin/${entry.id}`;
+      if (typeof window !== 'undefined' && window.location.pathname !== nextUrl) {
+        window.history.replaceState({}, '', nextUrl);
+      }
+    },
+    [isSuperAdmin]
+  );
 
   /* Prevent unauthorized direct URL access to super_admin modules */
   useEffect(() => {
@@ -216,8 +288,8 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
   }, [adminProfile, verifiedRole]);
 
   const themeContextValue = useMemo(
-    () => ({ theme, t: themeTokens, toggleTheme }),
-    [theme, themeTokens]
+    () => ({ theme, t: themeTokens, toggleTheme, setTheme: setAdminTheme }),
+    [setAdminTheme, theme, themeTokens, toggleTheme]
   );
 
   if (!authReady || !isAdmin || !adminProfile || !verifiedRole || !actor) {
@@ -232,68 +304,101 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
 
   const visibleNavItems = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin);
   const currentEntry = visibleNavItems.find((item) => item.id === activeTab) || visibleNavItems[0];
+  const initials = (adminProfile.displayName || adminProfile.email || 'A')
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('');
 
   const renderSidebarContent = (isMobile = false) => (
-    <div className="flex flex-col h-full">
-      <div className={`flex items-center justify-between px-4 h-16 border-b ${themeTokens.border} shrink-0`}>
+    <div className="flex flex-col h-full text-[#F5F5F5]" data-admin-sidebar="true">
+      {/* Brand Lockup */}
+      <div className="flex items-center justify-between px-4 h-14 border-b border-[#242424] shrink-0">
         {collapsed && !isMobile ? (
           <button
             type="button"
             onClick={() => handleSelectTab('dashboard')}
-            className="mx-auto font-heading text-xl text-[#F8C311] tracking-wider"
+            className={`mx-auto w-8 h-8 rounded-[4px] flex items-center justify-center p-1.5 cursor-pointer transition-colors ${
+              theme === 'light'
+                ? 'bg-white hover:bg-[#F7F7F5]'
+                : 'bg-[#1E1E1E] hover:bg-[#262626]'
+            }`}
             aria-label="Brand Yatra CMS"
           >
-            BY
+            <img
+              src={
+                theme === 'light'
+                  ? '/brand/logo-mark-colored.png'
+                  : '/assets/brandyatra/Logo%20Mark%20white.png'
+              }
+              alt="Brand Yatra"
+              className="w-full h-full object-contain block"
+            />
           </button>
         ) : (
           <button
             type="button"
             onClick={() => handleSelectTab('dashboard')}
-            className="focus:outline-none"
+            className="flex items-center gap-2.5 focus:outline-none cursor-pointer"
           >
-            <BrandLogo size="sm" variant={themeTokens.isDark ? 'white' : 'black'} />
+            <BrandLogo size="sm" variant="white" />
           </button>
         )}
         {isMobile && (
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className={`p-1.5 ${themeTokens.textMuted} hover:text-[#F8C311]`}
+            className="p-1.5 rounded-[4px] text-[#9A9A9A] hover:text-white hover:bg-[#222222]"
             aria-label="Close navigation"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" />
           </button>
         )}
       </div>
 
+      {/* Grouped Navigation */}
       <nav className="flex-1 overflow-y-auto py-4 px-2.5 space-y-5" data-lenis-prevent>
         {NAV_GROUPS.map((group) => {
           const items = visibleNavItems.filter((item) => item.group === group);
           if (items.length === 0) return null;
           return (
-            <div key={group} className="space-y-1">
+            <div key={group} className="space-y-0.5">
               {(!collapsed || isMobile) && (
-                <p className={`px-3 pb-1 text-[11px] font-medium tracking-wide ${themeTokens.textSubtle}`}>
+                <p className="px-2.5 pb-1.5 text-[10.5px] font-semibold tracking-[0.08em] text-[#6E6E6E]">
                   {group}
                 </p>
               )}
               {items.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const badgeCount = item.id === 'leads' ? newLeads.length : 0;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => handleSelectTab(item.id)}
                     title={collapsed && !isMobile ? item.label : undefined}
-                    className={`w-full flex items-center gap-3 px-3 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                    className={`w-full flex items-center gap-2.5 h-9 px-2.5 rounded-[4px] text-[13px] font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? themeTokens.activeNav
-                        : `${themeTokens.textMuted} ${themeTokens.hoverBg}`
-                    } ${collapsed && !isMobile ? 'justify-center px-2' : ''}`}
+                        ? 'bg-[#232323] text-[#FFFFFF]'
+                        : 'text-[#A0A0A0] hover:text-[#FFFFFF] hover:bg-[#1E1E1E]'
+                    } ${collapsed && !isMobile ? 'justify-center px-0' : ''}`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${
+                        active ? 'text-[#F8C311]' : 'text-[#7A7A7A]'
+                      }`}
+                    />
+                    {(!collapsed || isMobile) && (
+                      <>
+                        <span className="truncate flex-1 text-left">{item.label}</span>
+                        {badgeCount > 0 && (
+                          <span className="text-[11px] font-semibold tabular-nums text-[#F8C311]">
+                            {badgeCount}
+                          </span>
+                        )}
+                      </>
+                    )}
                   </button>
                 );
               })}
@@ -302,26 +407,33 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
         })}
       </nav>
 
-      <div className={`p-3 border-t ${themeTokens.border} space-y-1 shrink-0`}>
+      {/* Bottom Utility Rail */}
+      <div className="p-2.5 border-t border-[#242424] space-y-0.5 shrink-0">
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium ${themeTokens.textMuted} ${themeTokens.hoverBg} ${
-            collapsed && !isMobile ? 'justify-center px-2' : ''
+          title={collapsed && !isMobile ? 'View Website' : undefined}
+          className={`w-full flex items-center gap-2.5 h-9 px-2.5 rounded-[4px] text-[12.5px] font-medium text-[#9A9A9A] hover:text-[#FFFFFF] hover:bg-[#1E1E1E] transition-colors cursor-pointer ${
+            collapsed && !isMobile ? 'justify-center px-0' : ''
           }`}
         >
           <ExternalLink className="w-4 h-4 shrink-0" />
-          {(!collapsed || isMobile) && <span>View Public Site</span>}
+          {(!collapsed || isMobile) && <span>View Website</span>}
         </button>
         {!isMobile && (
           <button
             type="button"
             onClick={() => setCollapsed((prev) => !prev)}
-            className={`w-full flex items-center gap-3 px-3 py-2 text-xs font-medium ${themeTokens.textMuted} ${themeTokens.hoverBg} ${
-              collapsed ? 'justify-center px-2' : ''
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            className={`w-full flex items-center gap-2.5 h-9 px-2.5 rounded-[4px] text-[12.5px] font-medium text-[#9A9A9A] hover:text-[#FFFFFF] hover:bg-[#1E1E1E] transition-colors cursor-pointer ${
+              collapsed ? 'justify-center px-0' : ''
             }`}
           >
-            {collapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+            {collapsed ? (
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronLeft className="w-4 h-4 shrink-0" />
+            )}
             {!collapsed && <span>Collapse Sidebar</span>}
           </button>
         )}
@@ -336,42 +448,51 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
           <AdminOverview
             actor={actor}
             isSuperAdmin={isSuperAdmin}
+            displayName={adminProfile.displayName}
             onNavigateTab={handleSelectTab}
           />
         );
       case 'pages':
-        return <PagesManager actor={actor} isSuperAdmin={isSuperAdmin} />;
-      case 'homepage':
-        return <HomepageManager actor={actor} />;
-      case 'projects':
-        return <ProjectsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
+        return (
+          <PagesManager
+            actor={actor}
+            isSuperAdmin={isSuperAdmin}
+            initialView={pagesSubTab === 'homepage' ? 'homepage' : 'pages'}
+          />
+        );
       case 'services':
         return <ServicesManager actor={actor} isSuperAdmin={isSuperAdmin} />;
+      case 'projects':
+        return <ProjectsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'articles':
         return <ArticlesManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'clients':
         return <ClientsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'testimonials':
         return <TestimonialsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
-      case 'leads':
-        return <LeadsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'media':
         return <MediaManager actor={actor} isSuperAdmin={isSuperAdmin} />;
-      case 'navigation':
-        return <NavigationManager actor={actor} />;
+      case 'leads':
+        return <LeadsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'seo':
         return <SeoSettingsManager actor={actor} />;
-      case 'settings':
-        return <WebsiteSettingsManager actor={actor} />;
       case 'users':
         return <AdminUsersManager actor={actor} isSuperAdmin={isSuperAdmin} />;
       case 'activity':
         return <ActivityLogsManager actor={actor} isSuperAdmin={isSuperAdmin} />;
+      case 'settings':
+        return (
+          <WebsiteSettingsManager
+            actor={actor}
+            initialTab={settingsSubTab}
+          />
+        );
       default:
         return (
           <AdminOverview
             actor={actor}
             isSuperAdmin={isSuperAdmin}
+            displayName={adminProfile.displayName}
             onNavigateTab={handleSelectTab}
           />
         );
@@ -383,12 +504,12 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
       <AdminThemeContext.Provider value={themeContextValue}>
         <div
           data-admin-theme={theme}
-          className={`min-h-screen flex cursor-auto ${themeTokens.pageBg}`}
+          className={`by-admin-shell min-h-screen flex cursor-auto ${themeTokens.pageBg}`}
         >
-          {/* Desktop Fixed/Collapsible Sidebar */}
+          {/* Desktop Fixed Collapsible Obsidian Sidebar */}
           <aside
             className={`hidden lg:flex flex-col fixed inset-y-0 left-0 z-40 transition-all duration-200 ${themeTokens.sidebarBg} ${
-              collapsed ? 'w-[72px]' : 'w-[256px]'
+              collapsed ? 'w-[68px]' : 'w-[248px]'
             }`}
           >
             {renderSidebarContent(false)}
@@ -398,88 +519,124 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
           {mobileMenuOpen && (
             <div className="fixed inset-0 z-50 lg:hidden flex">
               <div
-                className="absolute inset-0 bg-black/70"
+                className="absolute inset-0 bg-black/60 backdrop-blur-[1px]"
                 onClick={() => setMobileMenuOpen(false)}
               />
-              <aside className={`relative z-10 w-[264px] max-w-[82vw] h-full ${themeTokens.sidebarBg}`}>
+              <aside className="relative z-10 w-[264px] max-w-[82vw] h-full bg-[#141414] border-r border-[#242424]">
                 {renderSidebarContent(true)}
               </aside>
             </div>
           )}
 
-          {/* Main Content Shell */}
+          {/* Main Workspace Shell */}
           <div
             className={`flex-1 flex flex-col min-w-0 transition-all duration-200 ${
-              collapsed ? 'lg:pl-[72px]' : 'lg:pl-[256px]'
+              collapsed ? 'lg:pl-[68px]' : 'lg:pl-[248px]'
             }`}
           >
+            {/* Compact Top Navigation */}
             <header
-              className={`sticky top-0 z-30 h-16 px-4 sm:px-6 flex items-center justify-between gap-4 backdrop-blur-md ${themeTokens.headerBg}`}
+              className={`sticky top-0 z-30 h-14 px-4 sm:px-6 flex items-center justify-between gap-4 backdrop-blur-md ${themeTokens.headerBg}`}
             >
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className={`lg:hidden p-2 -ml-2 ${themeTokens.textMuted} hover:text-[#F8C311]`}
+                  className={`lg:hidden p-1.5 -ml-1.5 rounded-[4px] ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
                   aria-label="Open navigation menu"
                 >
                   <Menu className="w-5 h-5" />
                 </button>
-                <div className="flex items-center gap-2 text-xs sm:text-sm min-w-0">
-                  <span className={`${themeTokens.textSubtle} hidden sm:inline`}>Studio CMS</span>
-                  <span className={`${themeTokens.textSubtle} hidden sm:inline`}>/</span>
-                  <span className={`font-medium truncate ${themeTokens.text}`}>
+                <nav
+                  aria-label="Breadcrumb"
+                  className="flex items-center gap-1.5 text-[13px] min-w-0"
+                >
+                  <span className={`hidden sm:inline ${themeTokens.textSubtle}`}>
+                    {currentEntry.group.charAt(0) + currentEntry.group.slice(1).toLowerCase()}
+                  </span>
+                  <span className={`hidden sm:inline ${themeTokens.textSubtle}`}>/</span>
+                  <span className={`font-semibold truncate ${themeTokens.text}`}>
                     {currentEntry.label}
                   </span>
-                </div>
+                </nav>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                {/* Real New Enquiries Notifications Popover */}
-                <div className="relative">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+                {/* Command Palette / Global Search Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setPaletteOpen(true)}
+                  className={`flex items-center gap-2 h-8 px-2.5 sm:px-3 rounded-[4px] border text-[12.5px] transition-colors cursor-pointer ${themeTokens.border} ${
+                    themeTokens.isDark
+                      ? 'bg-[#141414] text-[#8E8E8E] hover:border-[#3A3A3A] hover:text-white'
+                      : 'bg-[#F7F7F5] text-[#747474] hover:border-[#D4D4CE] hover:text-[#171717]'
+                  }`}
+                  aria-label="Search or open command palette"
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline whitespace-nowrap">Search…</span>
+                </button>
+
+                {/* Notifications Popover */}
+                <div ref={notifRef} className="relative">
                   <button
                     type="button"
-                    onClick={() => setNotifOpen((prev) => !prev)}
-                    className={`relative p-2 transition-colors ${themeTokens.textMuted} hover:text-[#F8C311]`}
-                    aria-label="Recent enquiries notifications"
+                    onClick={() => {
+                      setNotifOpen((prev) => !prev);
+                      setProfileOpen(false);
+                    }}
+                    className={`relative w-8 h-8 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
+                    aria-label="Notifications"
                   >
                     <Bell className="w-4 h-4" />
                     {newLeads.length > 0 && (
-                      <span className="absolute top-1 right-1 text-[9px] font-bold leading-none bg-[#F8C311] text-[#0D0D0D] px-1 py-0.5 tabular-nums">
-                        {newLeads.length}
-                      </span>
+                      <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#F8C311]" />
                     )}
                   </button>
                   {notifOpen && (
                     <div
-                      className={`absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] shadow-2xl z-50 ${themeTokens.modalBg}`}
+                      className={`absolute right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] shadow-[0_18px_48px_rgba(0,0,0,0.16)] z-50 overflow-hidden ${themeTokens.modalBg}`}
                     >
-                      <div className={`px-4 py-3 border-b ${themeTokens.border} flex items-center justify-between`}>
-                        <span className="text-xs font-semibold">New Enquiries ({newLeads.length})</span>
+                      <div
+                        className={`px-4 py-3 border-b ${themeTokens.border} flex items-center justify-between`}
+                      >
+                        <span className="text-[12.5px] font-semibold">
+                          New Inquiries ({newLeads.length})
+                        </span>
                         <button
                           type="button"
                           onClick={() => handleSelectTab('leads')}
-                          className="text-xs text-[#F8C311] hover:underline"
+                          className={`text-[12px] font-medium hover:underline cursor-pointer ${
+                            themeTokens.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'
+                          }`}
                         >
-                          Open Leads
+                          View all
                         </button>
                       </div>
                       {newLeads.length === 0 ? (
-                        <p className={`px-4 py-5 text-xs text-center ${themeTokens.textSubtle}`}>
-                          No unread enquiries right now.
+                        <p className={`px-4 py-6 text-[12.5px] text-center ${themeTokens.textSubtle}`}>
+                          No unread inquiries right now.
                         </p>
                       ) : (
-                        <ul className={`divide-y ${themeTokens.divider}`}>
+                        <ul className={`divide-y ${themeTokens.divider} max-h-72 overflow-y-auto`}>
                           {newLeads.map((lead) => (
                             <li key={lead.id}>
                               <button
                                 type="button"
                                 onClick={() => handleSelectTab('leads')}
-                                className={`w-full text-left px-4 py-3 ${themeTokens.hoverBg}`}
+                                className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${themeTokens.hoverBg}`}
                               >
-                                <p className={`text-xs font-medium ${themeTokens.text}`}>{lead.fullName}</p>
-                                <p className={`text-[11px] truncate ${themeTokens.textSubtle}`}>
-                                  {lead.service} · {formatAdminDateTime(lead.createdAtMs)}
+                                <div className="flex items-baseline justify-between gap-2">
+                                  <p className={`text-[12.5px] font-medium truncate ${themeTokens.text}`}>
+                                    {lead.fullName}
+                                  </p>
+                                  <span className={`text-[11px] shrink-0 tabular-nums ${themeTokens.textSubtle}`}>
+                                    {formatRelativeTime(lead.createdAtMs)}
+                                  </span>
+                                </div>
+                                <p className={`text-[11.5px] truncate mt-0.5 ${themeTokens.textSubtle}`}>
+                                  {lead.service}
+                                  {lead.company ? ` · ${lead.company}` : ''}
                                 </p>
                               </button>
                             </li>
@@ -490,55 +647,115 @@ export function AdminPage({ onNavigate }: { onNavigate: (path: string) => void }
                   )}
                 </div>
 
-                {/* Theme Toggle (Admin-scoped; never affects public website) */}
+                {/* Theme Switcher */}
                 <button
                   type="button"
                   onClick={toggleTheme}
-                  className={`p-2 transition-colors ${themeTokens.textMuted} hover:text-[#F8C311]`}
-                  aria-label="Toggle admin theme"
+                  className={`w-8 h-8 rounded-[4px] flex items-center justify-center transition-colors cursor-pointer ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
+                  aria-label="Toggle workspace theme"
                   title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                 >
                   {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 </button>
 
-                {/* Admin Identity */}
-                <div className={`hidden sm:flex items-center gap-2 pl-2 ml-1 border-l ${themeTokens.border}`}>
-                  <div className="text-right leading-tight">
-                    <p className={`text-xs font-medium ${themeTokens.text}`}>
-                      {adminProfile.displayName}
-                    </p>
-                    <p className={`text-[11px] font-mono ${themeTokens.textSubtle}`}>
-                      {verifiedRole}
-                    </p>
-                  </div>
-                </div>
-
+                {/* View Website Action */}
                 <button
                   type="button"
-                  onClick={logout}
-                  className={`p-2 transition-colors ${themeTokens.textMuted} hover:text-[#F87171]`}
-                  aria-label="Sign out"
-                  title="Sign out"
+                  onClick={() => onNavigate('/')}
+                  className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-[4px] border text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${themeTokens.border} ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
                 >
-                  <LogOut className="w-4 h-4" />
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>View Website</span>
                 </button>
+
+                {/* Profile Menu */}
+                <div ref={profileRef} className={`relative pl-2 border-l ${themeTokens.border}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setProfileOpen((prev) => !prev);
+                      setNotifOpen(false);
+                    }}
+                    className={`flex items-center gap-2 h-8 pl-1 pr-2 rounded-[4px] transition-colors cursor-pointer ${themeTokens.hoverBg}`}
+                    aria-label="Administrator profile menu"
+                  >
+                    <span className="w-6 h-6 rounded-[4px] bg-[#141414] text-[#F8C311] text-[10.5px] font-semibold flex items-center justify-center shrink-0">
+                      {initials}
+                    </span>
+                    <span className={`hidden xl:inline text-[12.5px] font-medium max-w-[120px] truncate ${themeTokens.text}`}>
+                      {adminProfile.displayName}
+                    </span>
+                  </button>
+                  {profileOpen && (
+                    <div
+                      className={`absolute right-0 mt-2 w-60 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.16)] z-50 ${themeTokens.modalBg}`}
+                    >
+                      <div className={`px-2.5 py-2 border-b ${themeTokens.border} mb-1`}>
+                        <p className={`text-[12.5px] font-semibold truncate ${themeTokens.text}`}>
+                          {adminProfile.displayName}
+                        </p>
+                        <p className={`text-[11.5px] truncate ${themeTokens.textSubtle}`}>
+                          {adminProfile.email}
+                        </p>
+                        <p className={`text-[11px] font-mono mt-1 ${themeTokens.textMuted}`}>
+                          {verifiedRole === 'super_admin' ? 'Super Admin' : 'Editor'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectTab('settings', { subTab: 'preferences' })}
+                        className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[4px] text-[12.5px] transition-colors cursor-pointer ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
+                      >
+                        <Settings className="w-3.5 h-3.5" />
+                        Preferences
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/')}
+                        className={`w-full flex items-center gap-2 px-2.5 py-2 rounded-[4px] text-[12.5px] transition-colors cursor-pointer ${themeTokens.textMuted} ${themeTokens.hoverBg}`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Open Public Site
+                      </button>
+                      <div className={`my-1 border-t ${themeTokens.border}`} />
+                      <button
+                        type="button"
+                        onClick={logout}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-[4px] text-[12.5px] text-[#DC2626] hover:bg-[#DC2626]/10 transition-colors cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" />
+                        Sign Out
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             </header>
 
-            <main className="flex-1 px-4 sm:px-6 lg:px-8 py-7 max-w-[1440px] w-full mx-auto">
+            <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-[1440px] w-full mx-auto">
               {renderModule()}
             </main>
 
             <footer
-              className={`px-4 sm:px-6 lg:px-8 py-4 border-t ${themeTokens.border} flex flex-wrap items-center justify-between gap-2 text-xs ${themeTokens.textSubtle}`}
+              className={`px-4 sm:px-6 lg:px-8 py-3.5 border-t ${themeTokens.border} flex flex-wrap items-center justify-between gap-2 text-[11.5px] ${themeTokens.textSubtle}`}
             >
               <span>Brand Yatra Studio CMS</span>
-              <span className="inline-flex items-center gap-1.5">
-                <Globe className="w-3.5 h-3.5" />
-                Role-verified session ({verifiedRole})
+              <span>
+                {verifiedRole === 'super_admin' ? 'Super Admin' : 'Editor'} session
               </span>
             </footer>
           </div>
+
+          <CommandPalette
+            open={paletteOpen}
+            onClose={() => setPaletteOpen(false)}
+            navItems={visibleNavItems}
+            onNavigateTab={(tabId, opts) => handleSelectTab(tabId, opts)}
+            onViewSite={() => onNavigate('/')}
+            onToggleTheme={toggleTheme}
+            onLogout={logout}
+            isDark={theme === 'dark'}
+          />
         </div>
       </AdminThemeContext.Provider>
     </ToastProvider>

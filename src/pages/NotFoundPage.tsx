@@ -48,7 +48,7 @@ export function NotFoundPage({ onNavigate }: NotFoundPageProps) {
             404 · PAGE NOT FOUND
           </span>
 
-          <h1 className="font-heading text-[56px] sm:text-[80px] lg:text-[106px] leading-[0.91] tracking-[0.012em] uppercase text-white max-w-[920px]">
+          <h1 className="font-heading text-[44px] min-[375px]:text-[56px] sm:text-[80px] lg:text-[106px] leading-[0.91] tracking-[0.012em] uppercase text-white max-w-[920px]">
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-reveal-line className="block">
                 THIS ROUTE DOES NOT <span className="text-[#F8C311]">EXIST.</span>

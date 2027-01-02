@@ -69,7 +69,7 @@ export function LegalPage({ slug, onNavigate }: LegalPageProps) {
               {doc.eyebrow}
             </span>
 
-            <h1 className="font-heading text-[52px] sm:text-[68px] lg:text-[84px] leading-[0.93] tracking-[0.014em] uppercase text-white">
+            <h1 className="font-heading text-[42px] min-[375px]:text-[52px] sm:text-[68px] lg:text-[84px] leading-[0.93] tracking-[0.014em] uppercase text-white">
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
                   {doc.title}

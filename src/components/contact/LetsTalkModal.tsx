@@ -498,7 +498,7 @@ export function LetsTalkModal({
               </div>
 
               {/* Row 2: Phone & Company (Aligned 2-Col Pair) */}
-              <div className="grid grid-cols-2 gap-x-4 sm:gap-x-8 items-end">
+              <div className="grid grid-cols-1 min-[420px]:grid-cols-2 gap-y-3 min-[420px]:gap-x-4 sm:gap-x-8 items-end">
                 <div className="min-w-0">
                   <label htmlFor="modal-phone" className={labelClass}>
                     <span className="sm:hidden">Phone</span>

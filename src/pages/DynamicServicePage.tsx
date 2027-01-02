@@ -72,7 +72,10 @@ export function DynamicServicePage({
       })),
     };
 
-    return JSON.stringify([serviceSchema, breadcrumbSchema, faqSchema]);
+    return JSON.stringify([serviceSchema, breadcrumbSchema, faqSchema])
+      .replace(/</g, '\\u003c')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
   }, [service, siteConfig.global]);
 
   return (

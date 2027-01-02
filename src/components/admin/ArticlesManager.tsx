@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Plus, RefreshCw, Save, Search, Trash2, Upload } from 'lucide-react';
+import {
+  Eye,
+  Image as ImageIcon,
+  Plus,
+  RefreshCw,
+  Save,
+  Star,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deleteArticle,
   listAllArticles,
@@ -16,18 +25,26 @@ import {
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
+  ImageUploadField,
   Modal,
-  SectionHeader,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  SegmentedTabs,
   SelectInput,
+  SideDrawer,
   StatusLabel,
   TextArea,
   TextInput,
   ToggleSwitch,
+  UnsavedChangesBanner,
   extractErrorMessage,
   slugify,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
 
 const CATEGORIES: ArticleCategory[] = [
@@ -38,6 +55,8 @@ const CATEGORIES: ArticleCategory[] = [
   'Social Media',
   'Design & Creative',
 ];
+
+const PAGE_SIZE = 10;
 
 function makeEmptyArticle(nextOrder: number): CmsArticleRecord {
   return {
@@ -68,7 +87,7 @@ function linesToArray(raw: string): string[] {
 }
 
 /**
- * Manages the canonical `articles` Firestore collection (preserving all 11 existing
+ * Manages the canonical `articles` Firestore collection (preserving all existing
  * articles including drafts, sitemap REST integration, and scheduled cron publishing).
  */
 export function ArticlesManager({
@@ -88,15 +107,26 @@ export function ArticlesManager({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | ArticleStatus>('all');
   const [catFilter, setCatFilter] = useState<string>('all');
+  const [pageIdx, setPageIdx] = useState(1);
 
   const [editing, setEditing] = useState<CmsArticleRecord | null>(null);
+  const [baseline, setBaseline] = useState('');
   const [tagsText, setTagsText] = useState('');
+  const [baselineTags, setBaselineTags] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<CmsArticleRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () =>
+      Boolean(editing) &&
+      (JSON.stringify(editing) !== baseline || tagsText !== baselineTags),
+    [editing, baseline, tagsText, baselineTags]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -114,10 +144,18 @@ export function ArticlesManager({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPageIdx(1);
+  }, [query, statusFilter, catFilter]);
+
   const openEditor = (article: CmsArticleRecord, creating: boolean) => {
+    const cloned = structuredClone(article);
+    const nextTags = (article.tags || []).join(', ');
     setIsNew(creating);
-    setEditing(structuredClone(article));
-    setTagsText((article.tags || []).join(', '));
+    setEditing(cloned);
+    setBaseline(JSON.stringify(cloned));
+    setTagsText(nextTags);
+    setBaselineTags(nextTags);
   };
 
   const handleSave = async (nextStatus?: ArticleStatus) => {
@@ -200,6 +238,16 @@ export function ArticlesManager({
     setEditing({ ...editing, sections: [...editing.sections, sec] });
   };
 
+  const counts = useMemo(
+    () => ({
+      all: articles.length,
+      draft: articles.filter((a) => a.status === 'draft').length,
+      scheduled: articles.filter((a) => a.status === 'scheduled').length,
+      published: articles.filter((a) => a.status === 'published').length,
+    }),
+    [articles]
+  );
+
   const filtered = useMemo(() => {
     return articles.filter((a) => {
       const q = query.trim().toLowerCase();
@@ -210,11 +258,16 @@ export function ArticlesManager({
     });
   }, [articles, query, statusFilter, catFilter]);
 
+  const paged = useMemo(
+    () => filtered.slice((pageIdx - 1) * PAGE_SIZE, pageIdx * PAGE_SIZE),
+    [filtered, pageIdx]
+  );
+
   return (
     <div className="space-y-6">
-      <SectionHeader
-        title="Blog & Insights"
-        description="Canonical articles collection supporting structured rich content, drafts, scheduled publishing, and SEO metadata."
+      <PageHeader
+        title="Articles & Insights"
+        description="Manage editorial articles with structured sections, isolated drafts, scheduled publishing, and live SEO previews."
         actions={
           <>
             <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
@@ -235,17 +288,24 @@ export function ArticlesManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
-      <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
+        <SegmentedTabs
+          value={statusFilter}
+          onChange={setStatusFilter}
+          tabs={[
+            { id: 'all', label: 'All', count: counts.all },
+            { id: 'draft', label: 'Draft', count: counts.draft },
+            { id: 'scheduled', label: 'Scheduled', count: counts.scheduled },
+            { id: 'published', label: 'Published', count: counts.published },
+          ]}
+        />
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <SearchInput
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search articles by title or slug…"
-            className="pl-9"
+            onChange={setQuery}
+            placeholder="Search articles…"
+            className="sm:w-64"
           />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
           <SelectInput value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="w-auto">
             <option value="all">All Categories</option>
             {CATEGORIES.map((c) => (
@@ -253,16 +313,6 @@ export function ArticlesManager({
                 {c}
               </option>
             ))}
-          </SelectInput>
-          <SelectInput
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | ArticleStatus)}
-            className="w-auto"
-          >
-            <option value="all">All Statuses</option>
-            <option value="published">Published</option>
-            <option value="scheduled">Scheduled</option>
-            <option value="draft">Draft</option>
           </SelectInput>
         </div>
       </div>
@@ -275,30 +325,66 @@ export function ArticlesManager({
           description="Create an article or adjust your active filters."
         />
       ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-5 font-medium">Article</th>
-                <th className="py-3 px-4 font-medium">Category</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-4 font-medium">Schedule</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
+        <DataTableShell
+          footer={
+            <PaginationBar
+              total={filtered.length}
+              page={pageIdx}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPageIdx}
+            />
+          }
+        >
+          <table className="w-full text-left text-[13px]">
+            <thead className={t.tableHeaderBg}>
+              <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                <th className="py-2.5 px-5 font-medium">Article</th>
+                <th className="py-2.5 px-4 font-medium">Category</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-4 font-medium">Schedule / Published</th>
+                <th className="py-2.5 px-5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {filtered.map((art) => (
-                <tr key={art.slug} className={t.hoverBg}>
+              {paged.map((art) => (
+                <tr key={art.slug} className={`transition-colors ${t.hoverBg}`}>
                   <td className="py-3 px-5">
-                    <p className={`font-medium ${t.text}`}>{art.title}</p>
-                    <p className={`text-xs font-mono ${t.textSubtle}`}>/insights/{art.slug}</p>
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`w-12 h-8 rounded-[4px] overflow-hidden shrink-0 border ${t.border} ${t.surfaceAlt} flex items-center justify-center`}
+                      >
+                        {art.featuredImage ? (
+                          <img
+                            src={art.featuredImage}
+                            alt={art.imageAlt || art.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ImageIcon className={`w-3.5 h-3.5 ${t.textSubtle}`} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className={`font-medium flex items-center gap-1.5 ${t.text}`}>
+                          <span className="truncate">{art.title}</span>
+                          {art.featured && (
+                            <Star className="w-3.5 h-3.5 text-[#D99B00] fill-[#F8C311] shrink-0" />
+                          )}
+                        </p>
+                        <p className={`text-[12px] font-mono truncate ${t.textSubtle}`}>
+                          /insights/{art.slug}
+                        </p>
+                      </div>
+                    </div>
                   </td>
-                  <td className={`py-3 px-4 text-xs ${t.textMuted}`}>{art.category}</td>
+                  <td className={`py-3 px-4 text-[12.5px] ${t.textMuted}`}>{art.category}</td>
                   <td className="py-3 px-4">
                     <StatusLabel status={art.status} />
                   </td>
-                  <td className={`py-3 px-4 text-xs tabular-nums ${t.textSubtle}`}>
-                    {art.scheduledPublishAt ? art.scheduledPublishAt.slice(0, 16).replace('T', ' ') : art.publishedAt || '—'}
+                  <td className={`py-3 px-4 text-[12px] tabular-nums whitespace-nowrap ${t.textSubtle}`}>
+                    {art.scheduledPublishAt
+                      ? art.scheduledPublishAt.slice(0, 16).replace('T', ' ')
+                      : art.publishedAt || '—'}
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
@@ -306,8 +392,13 @@ export function ArticlesManager({
                         Edit
                       </AdminButton>
                       {isSuperAdmin && (
-                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(art)}>
-                          <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDeleteTarget(art)}
+                          aria-label={`Delete ${art.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                         </AdminButton>
                       )}
                     </div>
@@ -316,10 +407,10 @@ export function ArticlesManager({
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableShell>
       )}
 
-      <Modal
+      <SideDrawer
         open={Boolean(editing)}
         title={isNew ? 'New Article' : `Edit Article: ${editing?.title || ''}`}
         subtitle={editing?.slug ? `/insights/${editing.slug}` : undefined}
@@ -329,18 +420,18 @@ export function ArticlesManager({
           editing && (
             <>
               <AdminButton variant="secondary" onClick={() => setPreviewOpen(true)}>
-                <Eye className="w-4 h-4" />
+                <Eye className="w-3.5 h-3.5" />
                 Preview
               </AdminButton>
               <AdminButton variant="secondary" onClick={() => handleSave('draft')} disabled={saving}>
-                <Save className="w-4 h-4" />
+                <Save className="w-3.5 h-3.5" />
                 Save Draft
               </AdminButton>
               <AdminButton variant="secondary" onClick={() => handleSave('scheduled')} disabled={saving}>
                 Schedule
               </AdminButton>
               <AdminButton variant="primary" onClick={() => handleSave('published')} disabled={saving}>
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
                 {saving ? 'Saving…' : 'Publish'}
               </AdminButton>
             </>
@@ -349,6 +440,17 @@ export function ArticlesManager({
       >
         {editing && (
           <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => {
+                setEditing(JSON.parse(baseline) as CmsArticleRecord);
+                setTagsText(baselineTags);
+              }}
+              onSave={() => handleSave('draft')}
+              saving={saving}
+              saveLabel="Save Draft"
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Field label="Article Title" required>
                 <TextInput
@@ -392,7 +494,7 @@ export function ArticlesManager({
                   placeholder="branding, seo, startups"
                 />
               </Field>
-              <Field label="Scheduled Publish Date & Time">
+              <Field label="Scheduled Publish">
                 <TextInput
                   type="datetime-local"
                   value={editing.scheduledPublishAt ? editing.scheduledPublishAt.slice(0, 16) : ''}
@@ -404,17 +506,13 @@ export function ArticlesManager({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Field label="Cover Image URL">
-                <div className="flex gap-2">
-                  <TextInput
-                    value={editing.featuredImage}
-                    onChange={(e) => setEditing({ ...editing, featuredImage: e.target.value })}
-                  />
-                  <AdminButton variant="secondary" size="sm" onClick={() => setMediaOpen(true)}>
-                    Upload
-                  </AdminButton>
-                </div>
-              </Field>
+              <ImageUploadField
+                label="Cover Image"
+                value={editing.featuredImage}
+                onChange={(next) => setEditing({ ...editing, featuredImage: next })}
+                onPick={() => setMediaOpen(true)}
+                buttonLabel="Browse"
+              />
               <Field label="Cover Image Alt Text">
                 <TextInput
                   value={editing.imageAlt}
@@ -454,14 +552,19 @@ export function ArticlesManager({
 
             <div className={`pt-4 border-t ${t.border} space-y-3`}>
               <div className="flex items-center justify-between">
-                <p className={`text-sm font-medium ${t.text}`}>Article Sections ({editing.sections.length})</p>
+                <p className={`text-[13.5px] font-semibold ${t.text}`}>
+                  Article Sections ({editing.sections.length})
+                </p>
                 <AdminButton variant="secondary" size="sm" onClick={addSection}>
                   <Plus className="w-3.5 h-3.5" />
                   Add Section
                 </AdminButton>
               </div>
               {editing.sections.map((sec, idx) => (
-                <div key={idx} className={`p-4 space-y-3 ${t.surfaceAlt} border ${t.border}`}>
+                <div
+                  key={idx}
+                  className={`p-4 rounded-[4px] space-y-3 ${t.surfaceAlt} border ${t.border}`}
+                >
                   <div className="flex items-center gap-2">
                     <TextInput
                       placeholder="Section Heading"
@@ -480,7 +583,7 @@ export function ArticlesManager({
                           sections: editing.sections.filter((_, i) => i !== idx),
                         })
                       }
-                      className="text-xs text-[#F87171] hover:underline shrink-0"
+                      className="text-[12px] font-medium text-[#DC2626] hover:underline shrink-0 cursor-pointer"
                     >
                       Remove
                     </button>
@@ -509,23 +612,37 @@ export function ArticlesManager({
               ))}
             </div>
 
-            <div className={`pt-4 border-t ${t.border} grid grid-cols-1 md:grid-cols-2 gap-4`}>
-              <Field label="SEO Title">
-                <TextInput
-                  value={editing.seoTitle}
-                  onChange={(e) => setEditing({ ...editing, seoTitle: e.target.value })}
-                />
-              </Field>
-              <Field label="SEO Description">
-                <TextInput
-                  value={editing.seoDescription}
-                  onChange={(e) => setEditing({ ...editing, seoDescription: e.target.value })}
-                />
-              </Field>
+            <div className={`pt-4 border-t ${t.border} space-y-4`}>
+              <p className={`text-[13.5px] font-semibold ${t.text}`}>SEO & Search Preview</p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field label="SEO Title">
+                  <TextInput
+                    value={editing.seoTitle}
+                    onChange={(e) => setEditing({ ...editing, seoTitle: e.target.value })}
+                  />
+                </Field>
+                <Field label="SEO Description">
+                  <TextInput
+                    value={editing.seoDescription}
+                    onChange={(e) => setEditing({ ...editing, seoDescription: e.target.value })}
+                  />
+                </Field>
+              </div>
+              <div className={`p-4 rounded-[4px] border ${t.border} ${t.surfaceAlt} space-y-1`}>
+                <p className={`text-[11px] font-medium ${t.isDark ? 'text-[#4ADE80]' : 'text-[#15803D]'}`}>
+                  brandyatra.com/insights/{editing.slug || 'article-slug'}
+                </p>
+                <p className={`text-[15px] font-medium truncate ${t.isDark ? 'text-[#93C5FD]' : 'text-[#1D4ED8]'}`}>
+                  {editing.seoTitle || editing.title || 'Article Title | Brand Yatra'}
+                </p>
+                <p className={`text-[12.5px] leading-relaxed line-clamp-2 ${t.textMuted}`}>
+                  {editing.seoDescription || editing.excerpt || 'Meta description preview will appear here.'}
+                </p>
+              </div>
             </div>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <Modal open={previewOpen} title="Article Preview" onClose={() => setPreviewOpen(false)} size="lg">
         {editing && (
@@ -535,22 +652,24 @@ export function ArticlesManager({
                 src={editing.featuredImage}
                 alt={editing.imageAlt || editing.title}
                 referrerPolicy="no-referrer"
-                className="w-full aspect-16/9 object-cover"
+                className="w-full rounded-[4px] aspect-16/9 object-cover"
               />
             )}
-            <p className={`text-xs ${t.textSubtle}`}>{editing.category} · {editing.status}</p>
-            <h4 className={`font-heading text-4xl leading-none ${t.text}`}>{editing.title}</h4>
-            <p className={`text-sm font-medium ${t.textMuted}`}>{editing.excerpt}</p>
-            <div className={`space-y-3 text-sm leading-relaxed ${t.text}`}>
+            <p className={`text-[12px] ${t.textSubtle}`}>{editing.category} · {editing.status}</p>
+            <h4 className={`font-admin-display text-[34px] font-normal tracking-[0.025em] leading-[1.05] ${t.text}`}>
+              {editing.title}
+            </h4>
+            <p className={`text-[14px] font-medium ${t.textMuted}`}>{editing.excerpt}</p>
+            <div className={`space-y-3 text-[13.5px] leading-relaxed ${t.text}`}>
               {editing.introduction.map((p, i) => (
                 <p key={i}>{p}</p>
               ))}
             </div>
             {editing.sections.map((sec, i) => (
               <div key={i} className="space-y-2 pt-2">
-                <h5 className={`font-heading text-2xl ${t.text}`}>{sec.heading}</h5>
+                <h5 className={`font-admin-display text-[24px] font-normal tracking-[0.025em] leading-[1.1] ${t.text}`}>{sec.heading}</h5>
                 {sec.paragraphs.map((p, pi) => (
-                  <p key={pi} className={`text-sm leading-relaxed ${t.textMuted}`}>
+                  <p key={pi} className={`text-[13.5px] leading-relaxed ${t.textMuted}`}>
                     {p}
                   </p>
                 ))}

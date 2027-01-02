@@ -124,7 +124,7 @@ export function ContactHero() {
             LET&apos;S CONNECT
           </span>
 
-          <h1 className="font-heading text-[54px] sm:text-[76px] lg:text-[98px] leading-[0.91] tracking-[0.014em] uppercase text-white">
+          <h1 className="font-heading text-[44px] min-[375px]:text-[54px] sm:text-[76px] lg:text-[98px] leading-[0.91] tracking-[0.014em] uppercase text-white">
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span ref={line1Ref} className="block will-change-transform">
                 LET&apos;S BUILD

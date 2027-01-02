@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Eye, Plus, RefreshCw, Save, Search, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  Plus,
+  RefreshCw,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deletePage,
   getPageDraft,
@@ -9,6 +18,7 @@ import {
   type CmsActor,
 } from '../../cms/repository';
 import type { PageRecord, PageSectionRecord } from '../../cms/types';
+import { HomepageManager } from './HomepageManager';
 import { MediaPickerModal } from './MediaPickerModal';
 import {
   AdminButton,
@@ -16,20 +26,29 @@ import {
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
+  ImageUploadField,
   Modal,
-  SectionHeader,
-  SelectInput,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  SegmentedTabs,
+  SideDrawer,
   StatusLabel,
   TextArea,
   TextInput,
   ToggleSwitch,
+  UnsavedChangesBanner,
   extractErrorMessage,
   formatAdminDate,
   slugify,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
+
+const PAGE_SIZE = 10;
 
 function makeEmptyPage(): PageRecord {
   return {
@@ -48,26 +67,41 @@ function makeEmptyPage(): PageRecord {
 export function PagesManager({
   actor,
   isSuperAdmin,
+  initialView = 'pages',
 }: {
   actor: CmsActor;
   isSuperAdmin: boolean;
+  initialView?: 'pages' | 'homepage';
 }) {
   const { t } = useAdminTheme();
   const { pushToast } = useToast();
+
+  const [view, setView] = useState<'pages' | 'homepage'>(initialView);
+  useEffect(() => {
+    setView(initialView);
+  }, [initialView]);
 
   const [pages, setPages] = useState<PageRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [pageIdx, setPageIdx] = useState(1);
 
   const [editing, setEditing] = useState<PageRecord | null>(null);
+  const [baseline, setBaseline] = useState<string>('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewing, setPreviewing] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<PageRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () => Boolean(editing) && JSON.stringify(editing) !== baseline,
+    [editing, baseline]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -85,12 +119,23 @@ export function PagesManager({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPageIdx(1);
+  }, [query, statusFilter]);
+
+  const openNewPage = () => {
+    const empty = makeEmptyPage();
+    setIsNew(true);
+    setEditing(empty);
+    setBaseline(JSON.stringify(empty));
+  };
+
   const openEditor = async (page: PageRecord) => {
     setIsNew(false);
     try {
       const draft = await getPageDraft(page.slug);
       if (draft) {
-        setEditing({
+        const next: PageRecord = {
           ...page,
           title: draft.title,
           description: draft.description,
@@ -99,14 +144,18 @@ export function PagesManager({
           seoDescription: draft.seoDescription,
           canonicalUrl: draft.canonicalUrl || '',
           ogImage: draft.ogImage || '',
-        });
+        };
+        setEditing(next);
+        setBaseline(JSON.stringify(next));
         pushToast('Loaded saved draft changes.', 'info');
         return;
       }
     } catch {
       /* Fallback to published record if no draft exists */
     }
-    setEditing({ ...page, sections: page.sections.map((s) => ({ ...s })) });
+    const next = { ...page, sections: page.sections.map((s) => ({ ...s })) };
+    setEditing(next);
+    setBaseline(JSON.stringify(next));
   };
 
   const handleSaveDraft = async () => {
@@ -128,6 +177,7 @@ export function PagesManager({
         ...(editing.canonicalUrl?.trim() ? { canonicalUrl: editing.canonicalUrl.trim() } : {}),
         ...(editing.ogImage?.trim() ? { ogImage: editing.ogImage.trim() } : {}),
       });
+      setBaseline(JSON.stringify(editing));
       pushToast(`Draft saved for "/${cleanSlug}".`, 'success');
     } catch (err) {
       pushToast(extractErrorMessage(err, 'Could not save page draft.'), 'error');
@@ -198,6 +248,28 @@ export function PagesManager({
     setEditing({ ...editing, sections: [...editing.sections, next] });
   };
 
+  const moveSection = (idx: number, delta: -1 | 1) => {
+    if (!editing) return;
+    const target = idx + delta;
+    if (target < 0 || target >= editing.sections.length) return;
+    const next = [...editing.sections];
+    const [moved] = next.splice(idx, 1);
+    next.splice(target, 0, moved);
+    setEditing({
+      ...editing,
+      sections: next.map((sec, i) => ({ ...sec, order: i + 1 })),
+    });
+  };
+
+  const counts = useMemo(
+    () => ({
+      all: pages.length,
+      published: pages.filter((p) => p.status === 'published').length,
+      draft: pages.filter((p) => p.status === 'draft').length,
+    }),
+    [pages]
+  );
+
   const filtered = useMemo(() => {
     return pages.filter((p) => {
       const q = query.trim().toLowerCase();
@@ -207,121 +279,142 @@ export function PagesManager({
     });
   }, [pages, query, statusFilter]);
 
+  const paged = useMemo(
+    () => filtered.slice((pageIdx - 1) * PAGE_SIZE, pageIdx * PAGE_SIZE),
+    [filtered, pageIdx]
+  );
+
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Website Pages"
-        description="Manage page-level metadata, sections, SEO tags, and isolated drafts before publishing."
+        description="Manage page-level metadata, ordered sections, SEO tags, isolated drafts, and homepage section visibility."
         actions={
-          <>
-            <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </AdminButton>
-            <AdminButton
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyPage());
-              }}
-            >
-              <Plus className="w-4 h-4" />
-              New Page
-            </AdminButton>
-          </>
+          view === 'pages' ? (
+            <>
+              <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
+              </AdminButton>
+              <AdminButton variant="primary" size="sm" onClick={openNewPage}>
+                <Plus className="w-4 h-4" />
+                New Page
+              </AdminButton>
+            </>
+          ) : undefined
         }
       />
 
-      {error && <AdminErrorState message={error} onRetry={load} />}
+      <SegmentedTabs
+        value={view}
+        onChange={setView}
+        tabs={[
+          { id: 'pages', label: 'All Pages', count: pages.length },
+          { id: 'homepage', label: 'Homepage Sections' },
+        ]}
+      />
 
-      <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search pages by title or slug…"
-            className="pl-9"
-          />
-        </div>
-        <SelectInput
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'published' | 'draft')}
-          className="w-auto"
-        >
-          <option value="all">All Statuses</option>
-          <option value="published">Published</option>
-          <option value="draft">Draft</option>
-        </SelectInput>
-      </div>
-
-      {loading ? (
-        <AdminLoadingRows rows={5} />
-      ) : filtered.length === 0 ? (
-        <AdminEmptyState
-          title="No website pages found"
-          description="Create a page record or run the seed script once ready to populate canonical routes."
-          action={
-            <AdminButton
-              variant="primary"
-              size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyPage());
-              }}
-            >
-              Create Page
-            </AdminButton>
-          }
-        />
+      {view === 'homepage' ? (
+        <HomepageManager actor={actor} embedded />
       ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-5 font-medium">Page</th>
-                <th className="py-3 px-4 font-medium">Sections</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-4 font-medium">Updated</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className={`divide-y ${t.divider}`}>
-              {filtered.map((page) => (
-                <tr key={page.slug} className={t.hoverBg}>
-                  <td className="py-3 px-5">
-                    <p className={`font-medium ${t.text}`}>{page.title}</p>
-                    <p className={`text-xs font-mono ${t.textSubtle}`}>/{page.slug}</p>
-                  </td>
-                  <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>{page.sections?.length || 0}</td>
-                  <td className="py-3 px-4">
-                    <StatusLabel status={page.status} />
-                  </td>
-                  <td className={`py-3 px-4 text-xs tabular-nums ${t.textSubtle}`}>
-                    {formatAdminDate(page.updatedAtMs)}
-                  </td>
-                  <td className="py-3 px-5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1">
-                      <AdminButton size="sm" variant="secondary" onClick={() => openEditor(page)}>
-                        Edit
-                      </AdminButton>
-                      {isSuperAdmin && (
-                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(page)}>
-                          <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
-                        </AdminButton>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <>
+          {error && <AdminErrorState message={error} onRetry={load} />}
+
+          <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Search pages by title or slug…"
+              className="flex-1 max-w-sm"
+            />
+            <SegmentedTabs
+              value={statusFilter}
+              onChange={setStatusFilter}
+              tabs={[
+                { id: 'all', label: 'All', count: counts.all },
+                { id: 'published', label: 'Published', count: counts.published },
+                { id: 'draft', label: 'Draft', count: counts.draft },
+              ]}
+            />
+          </div>
+
+          {loading ? (
+            <AdminLoadingRows rows={5} />
+          ) : filtered.length === 0 ? (
+            <AdminEmptyState
+              title="No website pages found"
+              description="Create a page record or adjust your active filters."
+              action={
+                <AdminButton variant="primary" size="sm" onClick={openNewPage}>
+                  Create Page
+                </AdminButton>
+              }
+            />
+          ) : (
+            <DataTableShell
+              footer={
+                <PaginationBar
+                  total={filtered.length}
+                  page={pageIdx}
+                  pageSize={PAGE_SIZE}
+                  onPageChange={setPageIdx}
+                />
+              }
+            >
+              <table className="w-full text-left text-[13px]">
+                <thead className={t.tableHeaderBg}>
+                  <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                    <th className="py-2.5 px-5 font-medium">Page</th>
+                    <th className="py-2.5 px-4 font-medium">Sections</th>
+                    <th className="py-2.5 px-4 font-medium">Status</th>
+                    <th className="py-2.5 px-4 font-medium">Updated</th>
+                    <th className="py-2.5 px-5 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${t.divider}`}>
+                  {paged.map((page) => (
+                    <tr key={page.slug} className={`transition-colors ${t.hoverBg}`}>
+                      <td className="py-3 px-5">
+                        <p className={`font-medium ${t.text}`}>{page.title}</p>
+                        <p className={`text-[12px] font-mono ${t.textSubtle}`}>/{page.slug}</p>
+                      </td>
+                      <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>
+                        {page.sections?.length || 0}
+                      </td>
+                      <td className="py-3 px-4">
+                        <StatusLabel status={page.status} />
+                      </td>
+                      <td className={`py-3 px-4 text-[12px] tabular-nums whitespace-nowrap ${t.textSubtle}`}>
+                        {formatAdminDate(page.updatedAtMs)}
+                      </td>
+                      <td className="py-3 px-5 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <AdminButton size="sm" variant="secondary" onClick={() => openEditor(page)}>
+                            Edit
+                          </AdminButton>
+                          {isSuperAdmin && (
+                            <AdminButton
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setDeleteTarget(page)}
+                              aria-label={`Delete ${page.title}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                            </AdminButton>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </DataTableShell>
+          )}
+        </>
       )}
 
-      {/* Editor Modal */}
-      <Modal
+      {/* Side Drawer Editor */}
+      <SideDrawer
         open={Boolean(editing)}
         title={isNew ? 'Create Website Page' : `Edit Page: ${editing?.title || ''}`}
         subtitle={editing?.slug ? `/${editing.slug}` : undefined}
@@ -331,12 +424,12 @@ export function PagesManager({
           editing && (
             <>
               <AdminButton variant="secondary" onClick={() => setPreviewing(true)}>
-                <Eye className="w-4 h-4" />
+                <Eye className="w-3.5 h-3.5" />
                 Preview
               </AdminButton>
               {!isNew && (
                 <AdminButton variant="secondary" onClick={handleSaveDraft} disabled={saving}>
-                  <Save className="w-4 h-4" />
+                  <Save className="w-3.5 h-3.5" />
                   Save Draft
                 </AdminButton>
               )}
@@ -344,7 +437,7 @@ export function PagesManager({
                 Unpublish
               </AdminButton>
               <AdminButton variant="primary" onClick={() => handlePublish('published')} disabled={saving}>
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
                 {saving ? 'Saving…' : 'Publish'}
               </AdminButton>
             </>
@@ -353,6 +446,14 @@ export function PagesManager({
       >
         {editing && (
           <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => setEditing(JSON.parse(baseline) as PageRecord)}
+              onSave={isNew ? () => handlePublish('draft') : handleSaveDraft}
+              saving={saving}
+              saveLabel={isNew ? 'Save Draft' : 'Save Draft'}
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <Field label="Page Title" required>
                 <TextInput
@@ -389,18 +490,21 @@ export function PagesManager({
                   onChange={(e) => setEditing({ ...editing, seoTitle: e.target.value })}
                 />
               </Field>
-              <Field label="OG Image URL">
-                <div className="flex gap-2">
-                  <TextInput
-                    value={editing.ogImage || ''}
-                    onChange={(e) => setEditing({ ...editing, ogImage: e.target.value })}
-                  />
-                  <AdminButton variant="secondary" size="sm" onClick={() => setMediaOpen(true)}>
-                    Pick
-                  </AdminButton>
-                </div>
+              <Field label="Canonical URL (optional)">
+                <TextInput
+                  value={editing.canonicalUrl || ''}
+                  onChange={(e) => setEditing({ ...editing, canonicalUrl: e.target.value })}
+                  placeholder="https://brandyatra.com/..."
+                />
               </Field>
             </div>
+            <ImageUploadField
+              label="OpenGraph Image"
+              value={editing.ogImage || ''}
+              onChange={(next) => setEditing({ ...editing, ogImage: next })}
+              onPick={() => setMediaOpen(true)}
+              buttonLabel="Browse"
+            />
             <Field label="SEO Meta Description">
               <TextArea
                 rows={2}
@@ -408,82 +512,114 @@ export function PagesManager({
                 onChange={(e) => setEditing({ ...editing, seoDescription: e.target.value })}
               />
             </Field>
-            <Field label="Canonical URL (optional)">
-              <TextInput
-                value={editing.canonicalUrl || ''}
-                onChange={(e) => setEditing({ ...editing, canonicalUrl: e.target.value })}
-                placeholder="https://brandyatra.com/..."
-              />
-            </Field>
 
             <div className={`pt-4 border-t ${t.border} space-y-3`}>
               <div className="flex items-center justify-between">
-                <p className={`text-sm font-medium ${t.text}`}>Page Sections ({editing.sections.length})</p>
+                <p className={`text-[13.5px] font-semibold ${t.text}`}>
+                  Page Sections ({editing.sections.length})
+                </p>
                 <AdminButton variant="secondary" size="sm" onClick={addSection}>
                   <Plus className="w-3.5 h-3.5" />
                   Add Section
                 </AdminButton>
               </div>
-              {editing.sections.map((sec, idx) => (
-                <div key={sec.id} className={`p-3.5 flex flex-col sm:flex-row sm:items-center gap-3 ${t.surfaceAlt} border ${t.border}`}>
-                  <TextInput
-                    value={sec.label}
-                    onChange={(e) => {
-                      const next = [...editing.sections];
-                      next[idx] = { ...sec, label: e.target.value };
-                      setEditing({ ...editing, sections: next });
-                    }}
-                    className="flex-1"
-                  />
-                  <TextInput
-                    value={sec.type}
-                    onChange={(e) => {
-                      const next = [...editing.sections];
-                      next[idx] = { ...sec, type: e.target.value };
-                      setEditing({ ...editing, sections: next });
-                    }}
-                    className="w-full sm:w-36"
-                  />
-                  <ToggleSwitch
-                    label="Visible"
-                    checked={sec.enabled}
-                    onChange={(val) => {
-                      const next = [...editing.sections];
-                      next[idx] = { ...sec, enabled: val };
-                      setEditing({ ...editing, sections: next });
-                    }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditing({
-                        ...editing,
-                        sections: editing.sections.filter((_, i) => i !== idx),
-                      })
-                    }
-                    className="text-xs text-[#F87171] hover:underline shrink-0"
+              {editing.sections.length === 0 ? (
+                <p className={`text-[12.5px] py-4 text-center rounded-[4px] border border-dashed ${t.borderStrong} ${t.textSubtle}`}>
+                  No custom sections configured for this page yet.
+                </p>
+              ) : (
+                editing.sections.map((sec, idx) => (
+                  <div
+                    key={sec.id}
+                    className={`p-3 rounded-[4px] flex flex-col sm:flex-row sm:items-center gap-2.5 ${t.surfaceAlt} border ${t.border}`}
                   >
-                    Remove
-                  </button>
-                </div>
-              ))}
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => moveSection(idx, -1)}
+                        disabled={idx === 0}
+                        className={`p-1 rounded-[4px] disabled:opacity-25 cursor-pointer ${t.textSubtle} hover:text-[#F8C311]`}
+                        aria-label="Move section up"
+                      >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveSection(idx, 1)}
+                        disabled={idx === editing.sections.length - 1}
+                        className={`p-1 rounded-[4px] disabled:opacity-25 cursor-pointer ${t.textSubtle} hover:text-[#F8C311]`}
+                        aria-label="Move section down"
+                      >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <TextInput
+                      value={sec.label}
+                      onChange={(e) => {
+                        const next = [...editing.sections];
+                        next[idx] = { ...sec, label: e.target.value };
+                        setEditing({ ...editing, sections: next });
+                      }}
+                      className="flex-1"
+                    />
+                    <TextInput
+                      value={sec.type}
+                      onChange={(e) => {
+                        const next = [...editing.sections];
+                        next[idx] = { ...sec, type: e.target.value };
+                        setEditing({ ...editing, sections: next });
+                      }}
+                      className="w-full sm:w-32"
+                    />
+                    <ToggleSwitch
+                      label="Visible"
+                      checked={sec.enabled}
+                      onChange={(val) => {
+                        const next = [...editing.sections];
+                        next[idx] = { ...sec, enabled: val };
+                        setEditing({ ...editing, sections: next });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          sections: editing.sections.filter((_, i) => i !== idx),
+                        })
+                      }
+                      className="text-[12px] font-medium text-[#DC2626] hover:underline shrink-0 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <Modal open={previewing} title="Page Preview" onClose={() => setPreviewing(false)} size="md">
         {editing && (
           <div className="space-y-4">
             <div>
-              <p className={`text-xs font-mono ${t.textSubtle}`}>/{editing.slug}</p>
-              <h4 className={`font-heading text-3xl mt-1 ${t.text}`}>{editing.title}</h4>
-              <p className={`text-sm mt-2 ${t.textMuted}`}>{editing.description}</p>
+              <p className={`text-[12px] font-mono ${t.textSubtle}`}>/{editing.slug}</p>
+              <h4 className={`font-admin-display text-[28px] font-normal tracking-[0.025em] leading-[1.08] mt-1 ${t.text}`}>
+                {editing.title}
+              </h4>
+              <p className={`text-[13.5px] mt-2 ${t.textMuted}`}>{editing.description}</p>
             </div>
-            <div className={`p-4 border ${t.border} ${t.surfaceAlt} space-y-1`}>
-              <p className="text-xs text-[#F8C311]">SEO Snippet Preview</p>
-              <p className={`text-sm font-medium ${t.text}`}>{editing.seoTitle || editing.title}</p>
-              <p className={`text-xs ${t.textMuted}`}>{editing.seoDescription || editing.description}</p>
+            <div className={`p-4 rounded-[4px] border ${t.border} ${t.surfaceAlt} space-y-1`}>
+              <p className={`text-[11px] font-medium ${t.isDark ? 'text-[#4ADE80]' : 'text-[#15803D]'}`}>
+                brandyatra.com/{editing.slug}
+              </p>
+              <p className={`text-[15px] font-medium ${t.isDark ? 'text-[#93C5FD]' : 'text-[#1D4ED8]'}`}>
+                {editing.seoTitle || editing.title}
+              </p>
+              <p className={`text-[12.5px] leading-relaxed ${t.textMuted}`}>
+                {editing.seoDescription || editing.description}
+              </p>
             </div>
           </div>
         )}

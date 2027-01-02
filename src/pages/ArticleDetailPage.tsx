@@ -202,7 +202,10 @@ export function ArticleDetailPage({
       ],
     };
 
-    return JSON.stringify([articleSchema, breadcrumbSchema]);
+    return JSON.stringify([articleSchema, breadcrumbSchema])
+      .replace(/</g, '\\u003c')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
   }, [article, siteConfig.global.brandName]);
 
   return (
@@ -305,7 +308,7 @@ export function ArticleDetailPage({
           {/* Large Editorial Title */}
           <h1
             ref={titleRef}
-            className="font-heading text-[46px] sm:text-[64px] lg:text-[84px] leading-[0.94] tracking-[0.014em] uppercase text-white max-w-[1040px] mt-5"
+            className="font-heading text-[38px] min-[375px]:text-[46px] sm:text-[64px] lg:text-[84px] leading-[0.94] tracking-[0.014em] uppercase text-white max-w-[1040px] mt-5"
           >
             {article.title}
           </h1>
@@ -351,7 +354,7 @@ export function ArticleDetailPage({
             <div className="lg:col-span-7">
               <h2
                 ref={footerCtaHeadingRef}
-                className="font-heading text-[48px] sm:text-[66px] lg:text-[82px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+                className="font-heading text-[40px] min-[375px]:text-[48px] sm:text-[66px] lg:text-[82px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
               >
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">

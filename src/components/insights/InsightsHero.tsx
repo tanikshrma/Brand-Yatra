@@ -135,7 +135,7 @@ export function InsightsHero() {
           <div className="lg:col-span-7">
             <h1
               ref={headlineRef}
-              className="font-heading text-[56px] sm:text-[78px] lg:text-[98px] xl:text-[110px] leading-[0.9] tracking-[0.012em] uppercase text-white"
+              className="font-heading text-[44px] min-[375px]:text-[56px] sm:text-[78px] lg:text-[98px] xl:text-[110px] leading-[0.9] tracking-[0.012em] uppercase text-white"
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-insights-hero-line className="block">

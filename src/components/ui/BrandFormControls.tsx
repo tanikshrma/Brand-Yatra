@@ -121,12 +121,18 @@ export function BrandSelect({
     updatePosition();
 
     const handleViewportChange = () => updatePosition();
+    const handleScroll = (e: Event) => {
+      if (e.target instanceof Node && menuRef.current?.contains(e.target)) {
+        return;
+      }
+      updatePosition();
+    };
     window.addEventListener('resize', handleViewportChange);
-    window.addEventListener('scroll', handleViewportChange, true);
+    window.addEventListener('scroll', handleScroll, true);
 
     return () => {
       window.removeEventListener('resize', handleViewportChange);
-      window.removeEventListener('scroll', handleViewportChange, true);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [isOpen, updatePosition]);
 
@@ -223,7 +229,7 @@ export function BrandSelect({
             ? 'border-[#F8C311]'
             : 'border-[#2B2B2B] hover:border-white/35 focus-visible:border-[#F8C311]'
         }`
-      : `w-full h-[54px] px-4 rounded-none bg-[#0D0D0D] border text-left text-[15px] flex items-center justify-between gap-3 outline-none transition-colors cursor-pointer ${
+      : `w-full h-[54px] px-4 rounded-none bg-[#0D0D0D] border text-left text-[16px] sm:text-[15px] flex items-center justify-between gap-3 outline-none transition-colors cursor-pointer ${
           value ? 'text-white' : 'text-white/35'
         } ${
           isOpen || hasError

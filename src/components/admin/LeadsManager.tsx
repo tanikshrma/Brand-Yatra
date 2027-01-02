@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, RefreshCw, Search, Trash2 } from 'lucide-react';
+import {
+  Download,
+  Kanban,
+  List,
+  RefreshCw,
+  Trash2,
+} from 'lucide-react';
 import {
   deleteLead,
   listLeads,
@@ -13,21 +19,28 @@ import {
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
-  Modal,
-  SectionHeader,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  SegmentedTabs,
   SelectInput,
+  SideDrawer,
   StatusLabel,
   TextArea,
-  TextInput,
+  UnsavedChangesBanner,
   csvCell,
   extractErrorMessage,
   formatAdminDateTime,
+  formatRelativeTime,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
 
 const LEAD_STATUSES: LeadStatus[] = ['new', 'contacted', 'qualified', 'closed', 'archived'];
+const PAGE_SIZE = 12;
 
 export function LeadsManager({
   actor,
@@ -44,6 +57,9 @@ export function LeadsManager({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
+  const [viewMode, setViewMode] = useState<'table' | 'kanban'>('table');
+  const [pageIdx, setPageIdx] = useState(1);
+  const [quickUpdatingId, setQuickUpdatingId] = useState<string | null>(null);
 
   const [active, setActive] = useState<LeadRecord | null>(null);
   const [statusDraft, setStatusDraft] = useState<LeadStatus>('new');
@@ -51,6 +67,14 @@ export function LeadsManager({
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<LeadRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () =>
+      Boolean(active) &&
+      (statusDraft !== active?.status || notesDraft !== (active?.notes || '')),
+    [active, statusDraft, notesDraft]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -68,6 +92,19 @@ export function LeadsManager({
     void load();
   }, [load]);
 
+  useEffect(() => {
+    setPageIdx(1);
+  }, [query, statusFilter]);
+
+  const counts = useMemo(() => {
+    const map: Record<string, number> = { all: leads.length };
+    for (const s of LEAD_STATUSES) map[s] = 0;
+    for (const l of leads) {
+      map[l.status] = (map[l.status] || 0) + 1;
+    }
+    return map;
+  }, [leads]);
+
   const filtered = useMemo(() => {
     return leads.filter((l) => {
       const q = query.trim().toLowerCase();
@@ -80,10 +117,21 @@ export function LeadsManager({
       ) {
         return false;
       }
-      if (statusFilter !== 'all' && l.status !== statusFilter) return false;
+      if (viewMode === 'table' && statusFilter !== 'all' && l.status !== statusFilter) return false;
       return true;
     });
-  }, [leads, query, statusFilter]);
+  }, [leads, query, statusFilter, viewMode]);
+
+  const paged = useMemo(
+    () => filtered.slice((pageIdx - 1) * PAGE_SIZE, pageIdx * PAGE_SIZE),
+    [filtered, pageIdx]
+  );
+
+  const openLead = (lead: LeadRecord) => {
+    setActive(lead);
+    setStatusDraft(lead.status);
+    setNotesDraft(lead.notes || '');
+  };
 
   const handleSave = async () => {
     if (!active) return;
@@ -100,6 +148,25 @@ export function LeadsManager({
       pushToast(extractErrorMessage(err, 'Could not update enquiry.'), 'error');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleQuickStatus = async (lead: LeadRecord, nextStatus: LeadStatus) => {
+    if (lead.status === nextStatus) return;
+    setQuickUpdatingId(lead.id);
+    try {
+      await updateLeadStatusAndNotes(actor, lead.id, {
+        status: nextStatus,
+        notes: lead.notes || '',
+      });
+      setLeads((prev) =>
+        prev.map((item) => (item.id === lead.id ? { ...item, status: nextStatus } : item))
+      );
+      pushToast(`Moved ${lead.fullName} to ${nextStatus}.`, 'success');
+    } catch (err) {
+      pushToast(extractErrorMessage(err, 'Could not update status.'), 'error');
+    } finally {
+      setQuickUpdatingId(null);
     }
   };
 
@@ -167,9 +234,9 @@ export function LeadsManager({
 
   return (
     <div className="space-y-6">
-      <SectionHeader
-        title="Leads & Enquiries"
-        description="Private contact submissions restricted to verified administrators. Track follow-ups, internal notes, and export CSV safely."
+      <PageHeader
+        title="Leads & Inquiries"
+        description="Track inbound client inquiries across pipeline stages, record follow-up notes, and export CSV safely."
         actions={
           <>
             <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
@@ -177,7 +244,7 @@ export function LeadsManager({
               Refresh
             </AdminButton>
             <AdminButton variant="primary" size="sm" onClick={handleExportCsv}>
-              <Download className="w-4 h-4" />
+              <Download className="w-3.5 h-3.5" />
               Export CSV
             </AdminButton>
           </>
@@ -186,28 +253,65 @@ export function LeadsManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
-      <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search name, email, company, service…"
-            className="pl-9"
-          />
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search name, email, company, service…"
+          className="flex-1 max-w-sm"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          {viewMode === 'table' && (
+            <SegmentedTabs
+              value={statusFilter}
+              onChange={setStatusFilter}
+              tabs={[
+                { id: 'all', label: 'All', count: counts.all },
+                ...LEAD_STATUSES.map((s) => ({
+                  id: s,
+                  label: s.charAt(0).toUpperCase() + s.slice(1),
+                  count: counts[s] || 0,
+                })),
+              ]}
+            />
+          )}
+          <div
+            className={`inline-flex items-center p-1 rounded-[4px] border ${t.border} ${
+              t.isDark ? 'bg-[#101010]' : 'bg-[#EFEFEB]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              aria-label="Table view"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'table'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              Table
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('kanban')}
+              aria-label="Kanban pipeline view"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'kanban'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <Kanban className="w-3.5 h-3.5" />
+              Board
+            </button>
+          </div>
         </div>
-        <SelectInput
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | LeadStatus)}
-          className="w-auto"
-        >
-          <option value="all">All Statuses</option>
-          {LEAD_STATUSES.map((s) => (
-            <option key={s} value={s}>
-              {s.charAt(0).toUpperCase() + s.slice(1)}
-            </option>
-          ))}
-        </SelectInput>
       </div>
 
       {loading ? (
@@ -217,55 +321,133 @@ export function LeadsManager({
           title="No enquiries match"
           description="Contact page and Let's Talk modal submissions appear here securely."
         />
+      ) : viewMode === 'kanban' ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-5 gap-3 items-start overflow-x-auto pb-2">
+          {LEAD_STATUSES.map((colStatus) => {
+            const colItems = filtered.filter((l) => l.status === colStatus);
+            return (
+              <section
+                key={colStatus}
+                className={`rounded-[4px] border ${t.border} ${
+                  t.isDark ? 'bg-[#111111]' : 'bg-[#F0F0EC]'
+                } p-2.5 min-w-[220px] space-y-2.5`}
+              >
+                <div className="flex items-center justify-between px-1.5 py-1">
+                  <StatusLabel status={colStatus} />
+                  <span className={`text-[11.5px] font-medium tabular-nums ${t.textSubtle}`}>
+                    {colItems.length}
+                  </span>
+                </div>
+                {colItems.length === 0 ? (
+                  <p className={`px-2 py-6 text-center text-[12px] ${t.textSubtle}`}>No leads</p>
+                ) : (
+                  <div className="space-y-2">
+                    {colItems.map((lead) => (
+                      <article
+                        key={lead.id}
+                        className={`p-3 rounded-[4px] border space-y-2.5 ${
+                          t.isDark
+                            ? 'bg-[#171717] border-[#262626]'
+                            : 'bg-[#FFFFFF] border-[#E5E5E2]'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openLead(lead)}
+                          className="w-full text-left cursor-pointer"
+                        >
+                          <div className="flex items-baseline justify-between gap-2">
+                            <p className={`text-[13px] font-semibold truncate ${t.text}`}>
+                              {lead.fullName}
+                            </p>
+                            <span className={`text-[11px] shrink-0 tabular-nums ${t.textSubtle}`}>
+                              {formatRelativeTime(lead.createdAtMs)}
+                            </span>
+                          </div>
+                          <p className={`mt-0.5 text-[12px] truncate ${t.textMuted}`}>
+                            {lead.company || lead.email}
+                          </p>
+                          <p className={`mt-1 text-[11.5px] truncate ${t.textSubtle}`}>
+                            {lead.service}
+                            {lead.budget ? ` · ${lead.budget}` : ''}
+                          </p>
+                        </button>
+                        <SelectInput
+                          aria-label={`Move ${lead.fullName} status`}
+                          value={lead.status}
+                          disabled={quickUpdatingId === lead.id}
+                          onChange={(e) => handleQuickStatus(lead, e.target.value as LeadStatus)}
+                          className="h-8 text-[12px]"
+                        >
+                          {LEAD_STATUSES.map((s) => (
+                            <option key={s} value={s}>
+                              {s.charAt(0).toUpperCase() + s.slice(1)}
+                            </option>
+                          ))}
+                        </SelectInput>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          })}
+        </div>
       ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-5 font-medium">Contact</th>
-                <th className="py-3 px-4 font-medium">Service</th>
-                <th className="py-3 px-4 font-medium">Budget</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-4 font-medium">Received</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
+        <DataTableShell
+          footer={
+            <PaginationBar
+              total={filtered.length}
+              page={pageIdx}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPageIdx}
+            />
+          }
+        >
+          <table className="w-full text-left text-[13px]">
+            <thead className={t.tableHeaderBg}>
+              <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                <th className="py-2.5 px-5 font-medium">Contact</th>
+                <th className="py-2.5 px-4 font-medium">Service</th>
+                <th className="py-2.5 px-4 font-medium">Budget</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-4 font-medium">Received</th>
+                <th className="py-2.5 px-5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {filtered.map((lead) => (
-                <tr key={lead.id} className={t.hoverBg}>
+              {paged.map((lead) => (
+                <tr key={lead.id} className={`transition-colors ${t.hoverBg}`}>
                   <td className="py-3 px-5">
                     <p className={`font-medium ${t.text}`}>{lead.fullName}</p>
-                    <p className={`text-xs ${t.textSubtle}`}>
+                    <p className={`text-[12px] ${t.textSubtle}`}>
                       {lead.email}
                       {lead.company ? ` · ${lead.company}` : ''}
                     </p>
                   </td>
-                  <td className={`py-3 px-4 text-xs ${t.textMuted}`}>{lead.service}</td>
-                  <td className={`py-3 px-4 text-xs tabular-nums ${t.textMuted}`}>
+                  <td className={`py-3 px-4 text-[12.5px] ${t.textMuted}`}>{lead.service}</td>
+                  <td className={`py-3 px-4 text-[12.5px] tabular-nums ${t.textMuted}`}>
                     {lead.budget || '—'}
                   </td>
                   <td className="py-3 px-4">
                     <StatusLabel status={lead.status} />
                   </td>
-                  <td className={`py-3 px-4 text-xs tabular-nums whitespace-nowrap ${t.textSubtle}`}>
+                  <td className={`py-3 px-4 text-[12px] tabular-nums whitespace-nowrap ${t.textSubtle}`}>
                     {formatAdminDateTime(lead.createdAtMs)}
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
-                      <AdminButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setActive(lead);
-                          setStatusDraft(lead.status);
-                          setNotesDraft(lead.notes || '');
-                        }}
-                      >
+                      <AdminButton size="sm" variant="secondary" onClick={() => openLead(lead)}>
                         View
                       </AdminButton>
                       {isSuperAdmin && (
-                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(lead)}>
-                          <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDeleteTarget(lead)}
+                          aria-label={`Delete enquiry from ${lead.fullName}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                         </AdminButton>
                       )}
                     </div>
@@ -274,13 +456,15 @@ export function LeadsManager({
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableShell>
       )}
 
-      <Modal
+      <SideDrawer
         open={Boolean(active)}
         title={active?.fullName || 'Enquiry Details'}
-        subtitle={active ? `${active.email} · ${active.source} · ${formatAdminDateTime(active.createdAtMs)}` : undefined}
+        subtitle={
+          active ? `${active.email} · ${active.source} · ${formatAdminDateTime(active.createdAtMs)}` : undefined
+        }
         onClose={() => setActive(null)}
         size="md"
         footer={
@@ -299,8 +483,19 @@ export function LeadsManager({
         }
       >
         {active && (
-          <div className="space-y-4">
-            <div className={`grid grid-cols-2 gap-3 p-4 ${t.surfaceAlt} border ${t.border} text-xs`}>
+          <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => {
+                setStatusDraft(active.status);
+                setNotesDraft(active.notes || '');
+              }}
+              onSave={handleSave}
+              saving={saving}
+              saveLabel="Save Update"
+            />
+
+            <div className={`grid grid-cols-2 gap-3 p-4 rounded-[4px] ${t.surfaceAlt} border ${t.border} text-[12.5px]`}>
               <div>
                 <span className={t.textSubtle}>Phone</span>
                 <p className={`mt-0.5 font-medium ${t.text}`}>{active.phone || '—'}</p>
@@ -319,12 +514,14 @@ export function LeadsManager({
               </div>
             </div>
             <div>
-              <p className={`text-xs font-medium mb-1.5 ${t.text}`}>Project Details</p>
-              <p className={`p-4 text-sm whitespace-pre-wrap leading-relaxed ${t.surfaceAlt} border ${t.border} ${t.textMuted}`}>
+              <p className={`text-[12.5px] font-medium mb-1.5 ${t.text}`}>Project Details</p>
+              <p
+                className={`p-4 rounded-[4px] text-[13px] whitespace-pre-wrap leading-relaxed ${t.surfaceAlt} border ${t.border} ${t.textMuted}`}
+              >
                 {active.projectDetails}
               </p>
             </div>
-            <Field label="Status">
+            <Field label="Pipeline Status">
               <SelectInput
                 value={statusDraft}
                 onChange={(e) => setStatusDraft(e.target.value as LeadStatus)}
@@ -346,7 +543,7 @@ export function LeadsManager({
             </Field>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

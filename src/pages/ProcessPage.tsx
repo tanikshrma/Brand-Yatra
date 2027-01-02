@@ -154,7 +154,10 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
       })),
     };
 
-    return JSON.stringify([breadcrumbSchema, howToSchema]);
+    return JSON.stringify([breadcrumbSchema, howToSchema])
+      .replace(/</g, '\\u003c')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
   }, [processCfg.phases, siteConfig.global.brandName]);
 
   return (
@@ -182,7 +185,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-end">
             <div className="lg:col-span-8">
-              <h1 className="font-heading text-[54px] sm:text-[78px] lg:text-[104px] leading-[0.91] tracking-[0.012em] uppercase text-white">
+              <h1 className="font-heading text-[44px] min-[375px]:text-[54px] sm:text-[78px] lg:text-[104px] leading-[0.91] tracking-[0.012em] uppercase text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span ref={line1Ref} className="block will-change-transform">
                     {processCfg.heroLines[0]}
@@ -290,7 +293,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
                       {phase.subtitle}
                     </span>
 
-                    <h3 className="font-heading text-[40px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5 transition-transform duration-300 ease-out group-hover:translate-x-1">
+                    <h3 className="font-heading text-[34px] min-[375px]:text-[40px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5 transition-transform duration-300 ease-out group-hover:translate-x-1">
                       {phase.title}
                     </h3>
 
@@ -450,7 +453,7 @@ export function ProcessPage({ onNavigate, onStartProject }: ProcessPageProps) {
               >
                 {processCfg.ctaEyebrow}
               </span>
-              <h2 className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
+              <h2 className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     {processCfg.ctaHeadingLines[0]}

@@ -31,7 +31,7 @@ export function ProjectCTA({ onStartProject, onNavigateAbout }: ProjectCTAProps)
           <div className="lg:col-span-7">
             <h2
               ref={headingRef}
-              className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+              className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">

@@ -49,7 +49,7 @@ export function WhyBrandYatra() {
         {/* Left 50%: Studio Photograph */}
         <div
           ref={imageWrapRef}
-          className="relative min-h-[380px] sm:min-h-[480px] lg:min-h-[760px] overflow-hidden bg-[#191919]"
+          className="relative min-h-[280px] sm:min-h-[460px] lg:min-h-[720px] overflow-hidden bg-[#191919]"
         >
           <div
             ref={imageParallaxRef}

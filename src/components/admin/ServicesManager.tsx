@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
+  Plus,
+  RefreshCw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deleteService,
   listAllServices,
@@ -11,22 +21,31 @@ import { useCms } from '../../context/CmsContext';
 import { MediaPickerModal } from './MediaPickerModal';
 import {
   AdminButton,
+  AdminCardSkeleton,
   AdminEmptyState,
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
-  Modal,
-  SectionHeader,
-  SelectInput,
+  ImageUploadField,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  SegmentedTabs,
+  SideDrawer,
   StatusLabel,
   TextArea,
   TextInput,
+  UnsavedChangesBanner,
   extractErrorMessage,
   slugify,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
+
+const PAGE_SIZE = 12;
 
 function makeEmptyService(nextOrder: number): CmsServiceRecord {
   return {
@@ -82,13 +101,22 @@ export function ServicesManager({
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
+  const [pageIdx, setPageIdx] = useState(1);
 
   const [editing, setEditing] = useState<CmsServiceRecord | null>(null);
+  const [baseline, setBaseline] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [mediaTarget, setMediaTarget] = useState<'hero' | 'overview' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CmsServiceRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () => Boolean(editing) && JSON.stringify(editing) !== baseline,
+    [editing, baseline]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -105,6 +133,17 @@ export function ServicesManager({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setPageIdx(1);
+  }, [query, statusFilter]);
+
+  const openEditor = (svc: CmsServiceRecord, creating: boolean) => {
+    const cloned = structuredClone(svc);
+    setIsNew(creating);
+    setEditing(cloned);
+    setBaseline(JSON.stringify(cloned));
+  };
 
   const handleSave = async (nextStatus?: 'draft' | 'published') => {
     if (!editing) return;
@@ -167,6 +206,15 @@ export function ServicesManager({
     }
   };
 
+  const counts = useMemo(
+    () => ({
+      all: services.length,
+      published: services.filter((s) => s.status === 'published').length,
+      draft: services.filter((s) => s.status === 'draft').length,
+    }),
+    [services]
+  );
+
   const filtered = useMemo(() => {
     return services.filter((s) => {
       const q = query.trim().toLowerCase();
@@ -176,11 +224,18 @@ export function ServicesManager({
     });
   }, [services, query, statusFilter]);
 
+  const paged = useMemo(
+    () => filtered.slice((pageIdx - 1) * PAGE_SIZE, pageIdx * PAGE_SIZE),
+    [filtered, pageIdx]
+  );
+
+  const canReorder = statusFilter === 'all' && !query.trim() && pageIdx === 1;
+
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Services"
-        description="Manage all 12 core services including copy sections, FAQs, imagery, display order, visibility, and SEO metadata."
+        description="Manage agency service offerings, copy sections, FAQs, imagery, display order, visibility, and SEO metadata."
         actions={
           <>
             <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
@@ -190,10 +245,7 @@ export function ServicesManager({
             <AdminButton
               variant="primary"
               size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyService(services.length + 1));
-              }}
+              onClick={() => openEditor(makeEmptyService(services.length + 1), true)}
             >
               <Plus className="w-4 h-4" />
               New Service
@@ -204,58 +256,100 @@ export function ServicesManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
-      <div className="flex flex-col sm:flex-row gap-3 sm:items-center justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search services…"
-            className="pl-9"
+      <div className="flex flex-col lg:flex-row gap-3 lg:items-center justify-between">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search services by title or slug…"
+          className="flex-1 max-w-sm"
+        />
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedTabs
+            value={statusFilter}
+            onChange={setStatusFilter}
+            tabs={[
+              { id: 'all', label: 'All', count: counts.all },
+              { id: 'published', label: 'Published', count: counts.published },
+              { id: 'draft', label: 'Draft', count: counts.draft },
+            ]}
           />
+          <div
+            className={`inline-flex items-center p-1 rounded-[4px] border ${t.border} ${
+              t.isDark ? 'bg-[#101010]' : 'bg-[#EFEFEB]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              aria-label="Table view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'table'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-label="Card gallery view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'grid'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
-        <SelectInput
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'all' | 'published' | 'draft')}
-          className="w-auto"
-        >
-          <option value="all">All Statuses</option>
-          <option value="published">Published</option>
-          <option value="draft">Draft</option>
-        </SelectInput>
       </div>
 
       {loading ? (
-        <AdminLoadingRows rows={6} />
+        viewMode === 'grid' ? <AdminCardSkeleton cards={6} /> : <AdminLoadingRows rows={6} />
       ) : filtered.length === 0 ? (
         <AdminEmptyState
           title="No services found"
           description="Services appear once seeded in Firestore or added here."
         />
-      ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-4 font-medium w-20">Order</th>
-                <th className="py-3 px-4 font-medium">Service</th>
-                <th className="py-3 px-4 font-medium">Capabilities</th>
-                <th className="py-3 px-4 font-medium">FAQs</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
+      ) : viewMode === 'table' ? (
+        <DataTableShell
+          footer={
+            <PaginationBar
+              total={filtered.length}
+              page={pageIdx}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPageIdx}
+            />
+          }
+        >
+          <table className="w-full text-left text-[13px]">
+            <thead className={t.tableHeaderBg}>
+              <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                <th className="py-2.5 px-4 font-medium w-20">Order</th>
+                <th className="py-2.5 px-4 font-medium">Service</th>
+                <th className="py-2.5 px-4 font-medium">Capabilities</th>
+                <th className="py-2.5 px-4 font-medium">FAQs</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {filtered.map((svc, idx) => (
-                <tr key={svc.slug} className={t.hoverBg}>
+              {paged.map((svc, idx) => (
+                <tr key={svc.slug} className={`transition-colors ${t.hoverBg}`}>
                   <td className="py-3 px-4 tabular-nums">
                     <div className="inline-flex items-center gap-1">
-                      <span className={`text-xs w-5 ${t.textSubtle}`}>{svc.sortOrder}</span>
+                      <span className={`text-[12px] w-5 ${t.textSubtle}`}>{svc.sortOrder}</span>
                       <button
                         type="button"
                         onClick={() => handleReorder(idx, -1)}
-                        disabled={idx === 0 || statusFilter !== 'all' || Boolean(query)}
-                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311]"
+                        disabled={idx === 0 || !canReorder}
+                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311] cursor-pointer"
                         aria-label="Move up"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
@@ -263,8 +357,8 @@ export function ServicesManager({
                       <button
                         type="button"
                         onClick={() => handleReorder(idx, 1)}
-                        disabled={idx === services.length - 1 || statusFilter !== 'all' || Boolean(query)}
-                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311]"
+                        disabled={idx === services.length - 1 || !canReorder}
+                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311] cursor-pointer"
                         aria-label="Move down"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
@@ -272,31 +366,53 @@ export function ServicesManager({
                     </div>
                   </td>
                   <td className="py-3 px-4">
-                    <p className={`font-medium ${t.text}`}>
-                      {svc.number}. {svc.title}
-                    </p>
-                    <p className={`text-xs font-mono ${t.textSubtle}`}>/services/{svc.slug}</p>
+                    <div className="flex items-center gap-3">
+                      <div
+                        className={`w-12 h-8 rounded-[4px] overflow-hidden shrink-0 border ${t.border} ${t.surfaceAlt} flex items-center justify-center`}
+                      >
+                        {svc.heroImage ? (
+                          <img
+                            src={svc.heroImage}
+                            alt={svc.heroImageAlt || svc.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ImageIcon className={`w-3.5 h-3.5 ${t.textSubtle}`} />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className={`font-medium truncate ${t.text}`}>
+                          {svc.number}. {svc.title}
+                        </p>
+                        <p className={`text-[12px] font-mono truncate ${t.textSubtle}`}>
+                          /services/{svc.slug}
+                        </p>
+                      </div>
+                    </div>
                   </td>
-                  <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>{svc.capabilities?.length || 0}</td>
-                  <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>{svc.faqs?.length || 0}</td>
+                  <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>
+                    {svc.capabilities?.length || 0}
+                  </td>
+                  <td className={`py-3 px-4 tabular-nums ${t.textMuted}`}>
+                    {svc.faqs?.length || 0}
+                  </td>
                   <td className="py-3 px-4">
                     <StatusLabel status={svc.status} />
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
-                      <AdminButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setIsNew(false);
-                          setEditing(structuredClone(svc));
-                        }}
-                      >
+                      <AdminButton size="sm" variant="secondary" onClick={() => openEditor(svc, false)}>
                         Edit
                       </AdminButton>
                       {isSuperAdmin && (
-                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(svc)}>
-                          <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDeleteTarget(svc)}
+                          aria-label={`Delete ${svc.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                         </AdminButton>
                       )}
                     </div>
@@ -305,10 +421,63 @@ export function ServicesManager({
               ))}
             </tbody>
           </table>
+        </DataTableShell>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {paged.map((svc) => (
+              <div key={svc.slug} className={`flex flex-col overflow-hidden ${t.surface}`}>
+                <div className={`aspect-16/9 ${t.surfaceAlt} overflow-hidden flex items-center justify-center`}>
+                  {svc.heroImage ? (
+                    <img
+                      src={svc.heroImage}
+                      alt={svc.heroImageAlt || svc.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <ImageIcon className={`w-8 h-8 ${t.textSubtle}`} />
+                  )}
+                </div>
+                <div className="p-4 flex-1 flex flex-col gap-3">
+                  <div>
+                    <p className={`text-[11px] font-mono tabular-nums ${t.textSubtle}`}>
+                      #{svc.number} · /services/{svc.slug}
+                    </p>
+                    <h3 className={`mt-1 text-[15px] font-semibold leading-snug ${t.text}`}>
+                      {svc.title}
+                    </h3>
+                    <p className={`mt-1 text-[12.5px] line-clamp-2 ${t.textMuted}`}>
+                      {svc.shortDescription}
+                    </p>
+                  </div>
+                  <div className={`mt-auto pt-3 border-t ${t.border} flex items-center justify-between gap-2`}>
+                    <StatusLabel status={svc.status} />
+                    <div className="flex items-center gap-1">
+                      <AdminButton size="sm" variant="secondary" onClick={() => openEditor(svc, false)}>
+                        Edit
+                      </AdminButton>
+                      {isSuperAdmin && (
+                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(svc)}>
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                        </AdminButton>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <PaginationBar
+            total={filtered.length}
+            page={pageIdx}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPageIdx}
+          />
         </div>
       )}
 
-      <Modal
+      <SideDrawer
         open={Boolean(editing)}
         title={isNew ? 'New Service' : `Edit Service: ${editing?.title || ''}`}
         subtitle={editing?.slug ? `/services/${editing.slug}` : undefined}
@@ -321,7 +490,7 @@ export function ServicesManager({
                 Save Draft
               </AdminButton>
               <AdminButton variant="primary" onClick={() => handleSave('published')} disabled={saving}>
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
                 {saving ? 'Saving…' : 'Publish'}
               </AdminButton>
             </>
@@ -330,6 +499,14 @@ export function ServicesManager({
       >
         {editing && (
           <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => setEditing(JSON.parse(baseline) as CmsServiceRecord)}
+              onSave={() => handleSave('draft')}
+              saving={saving}
+              saveLabel="Save Draft"
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
               <Field label="Title" required>
                 <TextInput
@@ -375,28 +552,20 @@ export function ServicesManager({
             </Field>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Field label="Hero Image">
-                <div className="flex gap-2">
-                  <TextInput
-                    value={editing.heroImage}
-                    onChange={(e) => setEditing({ ...editing, heroImage: e.target.value })}
-                  />
-                  <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('hero')}>
-                    Pick
-                  </AdminButton>
-                </div>
-              </Field>
-              <Field label="Overview Image">
-                <div className="flex gap-2">
-                  <TextInput
-                    value={editing.overviewImage}
-                    onChange={(e) => setEditing({ ...editing, overviewImage: e.target.value })}
-                  />
-                  <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('overview')}>
-                    Pick
-                  </AdminButton>
-                </div>
-              </Field>
+              <ImageUploadField
+                label="Hero Image"
+                value={editing.heroImage}
+                onChange={(next) => setEditing({ ...editing, heroImage: next })}
+                onPick={() => setMediaTarget('hero')}
+                buttonLabel="Browse"
+              />
+              <ImageUploadField
+                label="Overview Image"
+                value={editing.overviewImage}
+                onChange={(next) => setEditing({ ...editing, overviewImage: next })}
+                onPick={() => setMediaTarget('overview')}
+                buttonLabel="Browse"
+              />
             </div>
 
             <Field label="Overview Paragraphs (one per line)">
@@ -444,7 +613,9 @@ export function ServicesManager({
 
             <div className={`pt-4 border-t ${t.border} space-y-3`}>
               <div className="flex items-center justify-between">
-                <p className={`text-sm font-medium ${t.text}`}>FAQs ({editing.faqs.length})</p>
+                <p className={`text-[13.5px] font-semibold ${t.text}`}>
+                  FAQs ({editing.faqs.length})
+                </p>
                 <AdminButton
                   size="sm"
                   variant="secondary"
@@ -460,8 +631,11 @@ export function ServicesManager({
                 </AdminButton>
               </div>
               {editing.faqs.map((faq, idx) => (
-                <div key={idx} className={`p-3 space-y-2 ${t.surfaceAlt} border ${t.border}`}>
-                  <div className="flex gap-2">
+                <div
+                  key={idx}
+                  className={`p-3.5 rounded-[4px] space-y-2 ${t.surfaceAlt} border ${t.border}`}
+                >
+                  <div className="flex gap-2 items-center">
                     <TextInput
                       placeholder="Question"
                       value={faq.question}
@@ -479,7 +653,7 @@ export function ServicesManager({
                           faqs: editing.faqs.filter((_, i) => i !== idx),
                         })
                       }
-                      className="text-xs text-[#F87171] hover:underline shrink-0"
+                      className="text-[12px] font-medium text-[#DC2626] hover:underline shrink-0 cursor-pointer"
                     >
                       Remove
                     </button>
@@ -499,7 +673,7 @@ export function ServicesManager({
             </div>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <MediaPickerModal
         open={Boolean(mediaTarget)}

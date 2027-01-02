@@ -228,7 +228,7 @@ export function ProjectDetailPage({
             <div className="lg:col-span-7">
               <h1
                 ref={heroTitleRef}
-                className="font-heading text-[54px] sm:text-[76px] lg:text-[98px] leading-[0.91] tracking-[0.014em] uppercase text-white"
+                className="font-heading text-[42px] min-[375px]:text-[54px] sm:text-[76px] lg:text-[98px] leading-[0.91] tracking-[0.014em] uppercase text-white"
               >
                 {project.title}
               </h1>
@@ -660,7 +660,7 @@ export function ProjectDetailPage({
                 <span className="eyebrow-label text-[#A8A8A8] block mb-5">
                   NEXT PROJECT · {nextProject.number}
                 </span>
-                <h2 className="font-heading text-[44px] sm:text-[62px] lg:text-[78px] leading-[0.92] tracking-[0.015em] uppercase text-white transition-transform duration-300 group-hover:translate-x-2">
+                <h2 className="font-heading text-[36px] min-[375px]:text-[44px] sm:text-[62px] lg:text-[78px] leading-[0.92] tracking-[0.015em] uppercase text-white transition-transform duration-300 group-hover:translate-x-2">
                   {nextProject.title}
                 </h2>
                 <p className="text-[15px] text-[#A8A8A8] mt-2">
@@ -689,7 +689,7 @@ export function ProjectDetailPage({
             <div className="lg:col-span-7">
               <h2
                 ref={ctaHeadingRef}
-                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+                className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
               >
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">

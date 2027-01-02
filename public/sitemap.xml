@@ -26,9 +26,17 @@
   <url><loc>https://brandyatra.com/services/analytics-cro</loc><changefreq>monthly</changefreq><priority>0.85</priority></url>
 
   <!-- Published Portfolio Case Studies -->
-  <url><loc>https://brandyatra.com/work/nestora</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
-  <url><loc>https://brandyatra.com/work/veyra</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
-  <url><loc>https://brandyatra.com/work/kairo</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/cafe-zoya</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/cardinal-sea-villa-goa</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/yukti-herbs-packaging</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/tailored-by-pankaj-social</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/elektron</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/cafe-zoya-social-media</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/yukti-herbs</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/tailored-by-pankaj</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/dhody-and-company</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/npb-legal-associates</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
+  <url><loc>https://brandyatra.com/work/agelock-skin-clinic</loc><changefreq>monthly</changefreq><priority>0.8</priority></url>
 
   <!-- Published Insights Journal Articles Only (Drafts Strictly Excluded) -->
   <url><loc>https://brandyatra.com/insights/why-a-strong-brand-identity-matters-more-than-ever</loc><changefreq>monthly</changefreq><priority>0.75</priority></url>

@@ -1,4 +1,4 @@
-import { useState, ImgHTMLAttributes } from 'react';
+import { useEffect, useState, ImgHTMLAttributes } from 'react';
 import { Image as ImageIcon } from 'lucide-react';
 
 interface ResilientImageProps extends ImgHTMLAttributes<HTMLImageElement> {
@@ -12,9 +12,15 @@ export function ResilientImage({
   fallbackLabel,
   className = '',
   wrapperClassName = '',
+  loading = 'lazy',
+  decoding = 'async',
   ...rest
 }: ResilientImageProps) {
   const [hasError, setHasError] = useState(false);
+
+  useEffect(() => {
+    setHasError(false);
+  }, [src]);
 
   if (hasError || !src) {
     return (
@@ -35,6 +41,8 @@ export function ResilientImage({
     <img
       src={src}
       alt={alt}
+      loading={loading}
+      decoding={decoding}
       referrerPolicy="no-referrer"
       onError={() => setHasError(true)}
       className={className}

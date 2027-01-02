@@ -202,7 +202,7 @@ export function Services({ onNavigate }: ServicesProps) {
               return (
                 <article
                   key={service.slug}
-                  className="group relative shrink-0 snap-start w-[84vw] max-w-[420px] md:max-w-none md:w-[calc((100vw_-_84px)_/_2.5)] lg:w-[calc((100vw_-_max(64px,_((100vw_-_1360px)_/_2)_+_64px)_-_56px)_/_2.5)] bg-[#171717] border border-white/[0.08] flex flex-col overflow-hidden transition-colors duration-300 hover:bg-[#1C1C1C] hover:border-white/[0.16]"
+                  className="group relative shrink-0 snap-start w-[84vw] max-w-[420px] md:max-w-none md:w-[calc((100vw_-_84px)_/_2.15)] lg:w-[calc((100vw_-_max(64px,_((100vw_-_1360px)_/_2)_+_64px)_-_56px)_/_2.5)] bg-[#171717] border border-white/[0.08] flex flex-col overflow-hidden transition-colors duration-300 hover:bg-[#1C1C1C] hover:border-white/[0.16]"
                 >
                   {/* Signature Yellow Top Accent Sweep on Hover */}
                   <span

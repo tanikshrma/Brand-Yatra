@@ -292,7 +292,7 @@ export function AboutPage({
           {/* Oversized Left-Aligned Headline */}
           <h1
             ref={heroHeadlineRef}
-            className="font-heading text-[52px] sm:text-[74px] lg:text-[98px] xl:text-[110px] leading-[0.91] tracking-[0.012em] uppercase text-white max-w-[1060px]"
+            className="font-heading text-[42px] min-[375px]:text-[52px] sm:text-[74px] lg:text-[98px] xl:text-[110px] leading-[0.91] tracking-[0.012em] uppercase text-white max-w-[1060px]"
           >
             <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
               <span data-about-hero-line className="block">
@@ -791,7 +791,7 @@ export function AboutPage({
           <div className="max-w-[1040px]">
             <h2
               ref={commitmentHeadingRef}
-              className="font-heading text-[48px] sm:text-[68px] lg:text-[90px] leading-[0.93] tracking-[0.014em] uppercase text-white"
+              className="font-heading text-[40px] min-[375px]:text-[48px] sm:text-[68px] lg:text-[90px] leading-[0.93] tracking-[0.014em] uppercase text-white"
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-reveal-line className="block">
@@ -827,7 +827,7 @@ export function AboutPage({
             <div className="lg:col-span-7">
               <h2
                 ref={finalCtaHeadingRef}
-                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+                className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
               >
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">

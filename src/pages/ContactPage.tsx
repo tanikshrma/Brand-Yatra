@@ -66,7 +66,10 @@ export function ContactPage({ initialService, onNavigate }: ContactPageProps) {
       ],
     };
 
-    return JSON.stringify([contactPageSchema, faqSchema, breadcrumbSchema]);
+    return JSON.stringify([contactPageSchema, faqSchema, breadcrumbSchema])
+      .replace(/</g, '\\u003c')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
   }, [siteConfig.global]);
 
   return (

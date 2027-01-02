@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Eye, Save, Upload } from 'lucide-react';
 import {
   getSiteConfigDraft,
@@ -12,25 +12,37 @@ import { MediaPickerModal } from './MediaPickerModal';
 import {
   AdminButton,
   Field,
+  ImageUploadField,
   Modal,
-  SectionHeader,
+  PageHeader,
   TextArea,
   TextInput,
   ToggleSwitch,
+  UnsavedChangesBanner,
   extractErrorMessage,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
 
 type MediaTarget = 'heroDesktop' | 'heroMobile' | 'aboutImage' | 'whyImage' | null;
 
-export function HomepageManager({ actor }: { actor: CmsActor }) {
+export function HomepageManager({
+  actor,
+  embedded = false,
+}: {
+  actor: CmsActor;
+  embedded?: boolean;
+}) {
   const { siteConfig, refreshPublicContent } = useCms();
   const { t } = useAdminTheme();
   const { pushToast } = useToast();
 
   const [draft, setDraft] = useState<HomepageConfig>(() =>
     structuredClone(siteConfig.homepage)
+  );
+  const [baseline, setBaseline] = useState<string>(() =>
+    JSON.stringify(siteConfig.homepage)
   );
   const [loadedDraftNote, setLoadedDraftNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -42,25 +54,39 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
     getSiteConfigDraft('homepage')
       .then((res) => {
         if (!active) return;
+        const source = res?.payload ? structuredClone(res.payload) : structuredClone(siteConfig.homepage);
+        setDraft(source);
+        setBaseline(JSON.stringify(source));
         if (res?.payload) {
-          setDraft(structuredClone(res.payload));
           setLoadedDraftNote(`Editing saved draft by ${res.updatedBy}`);
         } else {
-          setDraft(structuredClone(siteConfig.homepage));
+          setLoadedDraftNote(null);
         }
       })
       .catch(() => {
-        if (active) setDraft(structuredClone(siteConfig.homepage));
+        if (!active) return;
+        const fallback = structuredClone(siteConfig.homepage);
+        setDraft(fallback);
+        setBaseline(JSON.stringify(fallback));
       });
     return () => {
       active = false;
     };
   }, [siteConfig.homepage]);
 
+  const isDirty = useMemo(() => JSON.stringify(draft) !== baseline, [draft, baseline]);
+  useUnsavedGuard(isDirty);
+
+  const handleDiscard = () => {
+    setDraft(JSON.parse(baseline) as HomepageConfig);
+    pushToast('Discarded unsaved homepage edits.', 'info');
+  };
+
   const handleSaveDraft = async () => {
     setSaving(true);
     try {
       await saveSiteConfigDraft(actor, 'homepage', draft);
+      setBaseline(JSON.stringify(draft));
       setLoadedDraftNote(`Draft saved by ${actor.email}`);
       pushToast('Homepage draft saved privately.', 'success');
     } catch (err) {
@@ -75,6 +101,7 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
     try {
       await publishSiteConfig(actor, 'homepage', draft);
       await refreshPublicContent({ bypassCache: true });
+      setBaseline(JSON.stringify(draft));
       setLoadedDraftNote(null);
       pushToast('Homepage changes published live.', 'success');
     } catch (err) {
@@ -96,36 +123,71 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
     { key: 'cta', label: 'Bottom Project CTA' },
   ];
 
-  return (
-    <div className="space-y-6">
-      <SectionHeader
-        title="Homepage Sections"
-        description="Toggle homepage sections and edit hero, about, process, and call-to-action copy. Save as draft before publishing live."
-        actions={
-          <>
-            <AdminButton variant="secondary" size="sm" onClick={() => setPreviewOpen(true)}>
-              <Eye className="w-4 h-4" />
-              Preview
-            </AdminButton>
-            <AdminButton variant="secondary" size="sm" onClick={handleSaveDraft} disabled={saving}>
-              <Save className="w-4 h-4" />
-              Save Draft
-            </AdminButton>
-            <AdminButton variant="primary" size="sm" onClick={handlePublish} disabled={saving}>
-              <Upload className="w-4 h-4" />
-              {saving ? 'Publishing…' : 'Publish Live'}
-            </AdminButton>
-          </>
-        }
-      />
+  const visibleCount = visKeys.filter((k) => Boolean(draft.sectionVisibility[k.key])).length;
 
-      {loadedDraftNote && (
-        <p className="text-xs text-[#F8C311]">{loadedDraftNote}</p>
+  const actionButtons = (
+    <>
+      <AdminButton variant="secondary" size="sm" onClick={() => setPreviewOpen(true)}>
+        <Eye className="w-3.5 h-3.5" />
+        Preview
+      </AdminButton>
+      <AdminButton variant="secondary" size="sm" onClick={handleSaveDraft} disabled={saving}>
+        <Save className="w-3.5 h-3.5" />
+        Save Draft
+      </AdminButton>
+      <AdminButton variant="primary" size="sm" onClick={handlePublish} disabled={saving}>
+        <Upload className="w-3.5 h-3.5" />
+        {saving ? 'Publishing…' : 'Publish Live'}
+      </AdminButton>
+    </>
+  );
+
+  return (
+    <div className="space-y-5">
+      {!embedded ? (
+        <PageHeader
+          title="Homepage Sections"
+          description="Control homepage section visibility and update hero, about, process, and call-to-action copy. Save drafts before publishing live."
+          actions={actionButtons}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className={`text-[13px] ${t.textSubtle}`}>
+              {visibleCount} of {visKeys.length} sections visible on the live homepage.
+              {loadedDraftNote && (
+                <span className={`ml-2 font-medium ${t.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'}`}>
+                  {loadedDraftNote}
+                </span>
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">{actionButtons}</div>
+        </div>
       )}
 
-      {/* Visibility Controls */}
+      {!embedded && loadedDraftNote && (
+        <p className={`text-[12.5px] font-medium ${t.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'}`}>
+          {loadedDraftNote}
+        </p>
+      )}
+
+      <UnsavedChangesBanner
+        visible={isDirty}
+        onDiscard={handleDiscard}
+        onSave={handleSaveDraft}
+        saving={saving}
+        saveLabel="Save Draft"
+      />
+
+      {/* Section Visibility */}
       <section className={`p-5 space-y-4 ${t.surface}`}>
-        <h3 className={`text-sm font-semibold ${t.text}`}>Section Visibility</h3>
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className={`text-[14px] font-semibold ${t.text}`}>Section Visibility</h3>
+          <span className={`text-[12px] tabular-nums ${t.textSubtle}`}>
+            {visibleCount} active
+          </span>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-4">
           {visKeys.map((item) => (
             <ToggleSwitch
@@ -145,7 +207,7 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
 
       {/* Hero Content */}
       <section className={`p-5 space-y-4 ${t.surface}`}>
-        <h3 className={`text-sm font-semibold ${t.text}`}>Hero Banner</h3>
+        <h3 className={`text-[14px] font-semibold ${t.text}`}>Hero Banner</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <Field label="Kicker">
             <TextInput
@@ -177,32 +239,24 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
               }
             />
           </Field>
-          <Field label="Desktop Hero Image">
-            <div className="flex gap-2">
-              <TextInput
-                value={draft.hero.imageDesktop}
-                onChange={(e) =>
-                  setDraft({ ...draft, hero: { ...draft.hero, imageDesktop: e.target.value } })
-                }
-              />
-              <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('heroDesktop')}>
-                Pick
-              </AdminButton>
-            </div>
-          </Field>
-          <Field label="Mobile Hero Image">
-            <div className="flex gap-2">
-              <TextInput
-                value={draft.hero.imageMobile}
-                onChange={(e) =>
-                  setDraft({ ...draft, hero: { ...draft.hero, imageMobile: e.target.value } })
-                }
-              />
-              <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('heroMobile')}>
-                Pick
-              </AdminButton>
-            </div>
-          </Field>
+          <ImageUploadField
+            label="Desktop Hero Image"
+            value={draft.hero.imageDesktop}
+            onChange={(next) =>
+              setDraft({ ...draft, hero: { ...draft.hero, imageDesktop: next } })
+            }
+            onPick={() => setMediaTarget('heroDesktop')}
+            buttonLabel="Browse"
+          />
+          <ImageUploadField
+            label="Mobile Hero Image"
+            value={draft.hero.imageMobile}
+            onChange={(next) =>
+              setDraft({ ...draft, hero: { ...draft.hero, imageMobile: next } })
+            }
+            onPick={() => setMediaTarget('heroMobile')}
+            buttonLabel="Browse"
+          />
         </div>
         <Field label="Hero Description">
           <TextArea
@@ -215,10 +269,10 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
         </Field>
       </section>
 
-      {/* About & Why */}
+      {/* About & Why / CTA */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <section className={`p-5 space-y-4 ${t.surface}`}>
-          <h3 className={`text-sm font-semibold ${t.text}`}>About Section</h3>
+          <h3 className={`text-[14px] font-semibold ${t.text}`}>About Section</h3>
           <Field label="Eyebrow">
             <TextInput
               value={draft.about.eyebrow}
@@ -250,21 +304,17 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
               }
             />
           </Field>
-          <Field label="Studio Image">
-            <div className="flex gap-2">
-              <TextInput
-                value={draft.about.image}
-                onChange={(e) => setDraft({ ...draft, about: { ...draft.about, image: e.target.value } })}
-              />
-              <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('aboutImage')}>
-                Pick
-              </AdminButton>
-            </div>
-          </Field>
+          <ImageUploadField
+            label="Studio Image"
+            value={draft.about.image}
+            onChange={(next) => setDraft({ ...draft, about: { ...draft.about, image: next } })}
+            onPick={() => setMediaTarget('aboutImage')}
+            buttonLabel="Browse"
+          />
         </section>
 
         <section className={`p-5 space-y-4 ${t.surface}`}>
-          <h3 className={`text-sm font-semibold ${t.text}`}>Bottom CTA & Why Section</h3>
+          <h3 className={`text-[14px] font-semibold ${t.text}`}>Bottom CTA & Why Section</h3>
           <Field label="Why Brand Yatra Intro">
             <TextArea
               rows={2}
@@ -274,19 +324,15 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
               }
             />
           </Field>
-          <Field label="Why Section Image">
-            <div className="flex gap-2">
-              <TextInput
-                value={draft.whySection.image}
-                onChange={(e) =>
-                  setDraft({ ...draft, whySection: { ...draft.whySection, image: e.target.value } })
-                }
-              />
-              <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('whyImage')}>
-                Pick
-              </AdminButton>
-            </div>
-          </Field>
+          <ImageUploadField
+            label="Why Section Image"
+            value={draft.whySection.image}
+            onChange={(next) =>
+              setDraft({ ...draft, whySection: { ...draft.whySection, image: next } })
+            }
+            onPick={() => setMediaTarget('whyImage')}
+            buttonLabel="Browse"
+          />
           <Field label="CTA Heading Line 1">
             <TextInput
               value={draft.ctaSection.headingLine1}
@@ -326,14 +372,14 @@ export function HomepageManager({ actor }: { actor: CmsActor }) {
 
       <Modal open={previewOpen} title="Homepage Summary Preview" onClose={() => setPreviewOpen(false)} size="md">
         <div className="space-y-4">
-          <div className="p-5 bg-[#0D0D0D] text-white border border-[#242424]">
+          <div className="p-6 rounded-[4px] bg-[#0D0D0D] text-white border border-[#242424]">
             <p className="text-[11px] uppercase tracking-[0.14em] text-[#F8C311]">{draft.hero.kicker}</p>
             <h4 className="mt-2 font-heading text-4xl leading-none">
               <span className="text-[#F8C311]">{draft.hero.headlineLine1Highlight}</span> {draft.hero.headlineLine1Rest}
             </h4>
-            <p className="mt-2 text-sm text-[#A3A3A3]">{draft.hero.description}</p>
+            <p className="mt-2 text-[13.5px] text-[#A3A3A3]">{draft.hero.description}</p>
           </div>
-          <p className={`text-xs ${t.textMuted}`}>
+          <p className={`text-[12.5px] ${t.textMuted}`}>
             Visible sections: {visKeys.filter((k) => draft.sectionVisibility[k.key]).map((k) => k.label).join(', ')}
           </p>
         </div>

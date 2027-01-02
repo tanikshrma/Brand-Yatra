@@ -1,4 +1,7 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, ArrowUp } from 'lucide-react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { ClientRecord } from '../../data/clients';
 import { useCms } from '../../context/CmsContext';
 import {
@@ -6,6 +9,8 @@ import {
   useStaggerReveal,
   useTextReveal,
 } from '../animations/gsapHooks';
+
+const INITIAL_VISIBLE_COUNT = 11;
 
 const LOGO_FIT_PADDING: Record<'compact' | 'standard' | 'wide', string> = {
   compact: 'px-6 py-4 sm:px-8 sm:py-5',
@@ -56,8 +61,8 @@ function ClientWordmark({ client }: { client: ClientRecord }) {
 
 /**
  * Selected Clients Section ("Brands we've worked with.")
- * Airy, high-contrast pure-white architectural showcase uniting all client logos
- * on a uniform light canvas.
+ * Airy, high-contrast pure-white architectural showcase displaying 11 logos
+ * initially with the 12th matrix cell acting as the "See All Clients" trigger.
  */
 export function SelectedClients() {
   const { siteConfig, clients } = useCms();
@@ -69,9 +74,19 @@ export function SelectedClients() {
   const isPrivatePreview = verifiedClients.length === 0;
   const displayedClients = isPrivatePreview ? publishedClients : verifiedClients;
 
+  const [showAll, setShowAll] = useState(false);
+  const hasMoreClients = displayedClients.length > INITIAL_VISIBLE_COUNT;
+  const visibleClients =
+    showAll || !hasMoreClients
+      ? displayedClients
+      : displayedClients.slice(0, INITIAL_VISIBLE_COUNT);
+  const remainingCount = displayedClients.length - INITIAL_VISIBLE_COUNT;
+
+  const sectionRef = useRef<HTMLElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
   const introRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const hasInteractedRef = useRef(false);
 
   useTextReveal(headerRef, { stagger: 0.08, duration: 0.78, start: 'top 92%' });
   useGSAPReveal(introRef, { y: 16, duration: 0.72, delay: 0.06, start: 'top 92%' });
@@ -82,12 +97,58 @@ export function SelectedClients() {
     start: 'top 92%',
   });
 
+  useEffect(() => {
+    if (!hasInteractedRef.current) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    if (showAll && gridRef.current && !prefersReduced) {
+      const extraItems = gridRef.current.querySelectorAll<HTMLElement>(
+        '[data-extra-client]'
+      );
+      if (extraItems.length > 0) {
+        gsap.fromTo(
+          extraItems,
+          { y: 16, opacity: 0 },
+          {
+            y: 0,
+            opacity: 1,
+            duration: 0.48,
+            stagger: 0.035,
+            ease: 'power3.out',
+            clearProps: 'transform,opacity',
+          }
+        );
+      }
+    }
+
+    const timer = window.setTimeout(() => {
+      ScrollTrigger.refresh();
+    }, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [showAll]);
+
+  const handleToggleShowAll = () => {
+    hasInteractedRef.current = true;
+    if (showAll && sectionRef.current) {
+      const rect = sectionRef.current.getBoundingClientRect();
+      if (rect.top < -80) {
+        sectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+    setShowAll((prev) => !prev);
+  };
+
   if (displayedClients.length === 0) {
     return null;
   }
 
   return (
     <section
+      ref={sectionRef}
       id="clients"
       aria-labelledby="selected-clients-heading"
       data-cursor-theme="light"
@@ -157,31 +218,84 @@ export function SelectedClients() {
           </div>
         </div>
 
-        {/* Clean Pure-White Architectural Logo Matrix — Zero Links, Zero Nested Boxes */}
+        {/* Clean Pure-White Architectural Logo Matrix — 11 logos + 12th "See all Clients" cell */}
         <div
           ref={gridRef}
+          id="clients-logo-matrix"
           className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 border-t border-l border-[#0D0D0D]/10"
         >
-          {displayedClients.map((client) => (
-            <div
-              key={client.id}
-              data-stagger-item
-              className="group relative border-r border-b border-[#0D0D0D]/10 bg-white transition-colors duration-200 hover:bg-[#FAF9F5]"
+          {visibleClients.map((client, idx) => {
+            const isExtra = idx >= INITIAL_VISIBLE_COUNT;
+            return (
+              <div
+                key={client.id}
+                {...(isExtra ? { 'data-extra-client': 'true' } : { 'data-stagger-item': '' })}
+                className="group relative border-r border-b border-[#0D0D0D]/10 bg-white transition-colors duration-200 hover:bg-[#FAF9F5]"
+              >
+                {/* Crisp Top Accent Highlight Sweep On Hover */}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute top-0 inset-x-0 h-[2px] bg-[#F8C311] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
+                />
+
+                <div className="flex flex-col items-center justify-center px-5 py-7 sm:px-7 sm:py-9 lg:px-8 lg:py-10 h-full">
+                  <div className="w-full">
+                    <ClientWordmark client={client} />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+
+          {hasMoreClients && !showAll && (
+            <button
+              type="button"
+              onClick={handleToggleShowAll}
+              aria-expanded={showAll}
+              aria-controls="clients-logo-matrix"
+              data-stagger-item=""
+              className="group relative flex flex-col items-center justify-center text-center border-r border-b border-[#0D0D0D]/10 bg-[#FAF9F5] px-5 py-7 sm:px-7 sm:py-9 lg:px-8 lg:py-10 min-h-[172px] sm:min-h-[196px] lg:min-h-[212px] transition-colors duration-200 hover:bg-[#0D0D0D] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#F8C311] cursor-pointer"
             >
-              {/* Crisp Top Accent Highlight Sweep On Hover */}
               <span
                 aria-hidden="true"
                 className="pointer-events-none absolute top-0 inset-x-0 h-[2px] bg-[#F8C311] origin-left scale-x-0 transition-transform duration-300 ease-out group-hover:scale-x-100"
               />
-
-              <div className="flex flex-col items-center justify-center px-5 py-7 sm:px-7 sm:py-9 lg:px-8 lg:py-10 h-full">
-                <div className="w-full">
-                  <ClientWordmark client={client} />
-                </div>
-              </div>
-            </div>
-          ))}
+              <span className="font-heading text-[28px] sm:text-[32px] lg:text-[34px] leading-[1.02] tracking-[0.03em] uppercase text-[#0D0D0D] transition-colors duration-200 group-hover:text-[#F8C311]">
+                See All Clients
+              </span>
+              <span className="mt-2.5 inline-flex items-center gap-1.5 text-[11px] sm:text-[11.5px] font-semibold tracking-[0.14em] uppercase text-[#0D0D0D]/60 transition-colors duration-200 group-hover:text-white/80">
+                <span>+{remainingCount} more</span>
+                <ArrowRight
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-1"
+                />
+              </span>
+            </button>
+          )}
         </div>
+
+        {/* Clean Collapse Bar Shown Only After Expanding */}
+        {hasMoreClients && showAll && (
+          <div className="mt-10 sm:mt-12 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <p className="text-[12.5px] font-medium tracking-[0.1em] uppercase text-[#0D0D0D]/55 tabular-nums">
+              Showing all {displayedClients.length} clients
+            </p>
+
+            <button
+              type="button"
+              onClick={handleToggleShowAll}
+              aria-expanded={showAll}
+              aria-controls="clients-logo-matrix"
+              className="group inline-flex items-center gap-3 px-7 py-3.5 bg-[#0D0D0D] text-white text-[12px] font-semibold tracking-[0.16em] uppercase transition-colors duration-200 hover:bg-[#F8C311] hover:text-[#0D0D0D] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#F8C311] cursor-pointer"
+            >
+              <span>Show Less</span>
+              <ArrowUp
+                aria-hidden="true"
+                className="w-4 h-4 transition-transform duration-200 group-hover:-translate-y-0.5"
+              />
+            </button>
+          </div>
+        )}
       </div>
     </section>
   );

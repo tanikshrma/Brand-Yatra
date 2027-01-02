@@ -290,7 +290,7 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
 
               <h1
                 ref={heroHeadlineRef}
-                className="font-heading text-[56px] sm:text-[78px] lg:text-[98px] xl:text-[112px] leading-[0.9] tracking-[0.012em] uppercase text-white"
+                className="font-heading text-[44px] min-[375px]:text-[56px] sm:text-[78px] lg:text-[98px] xl:text-[112px] leading-[0.9] tracking-[0.012em] uppercase text-white"
               >
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-work-hero-line className="block">
@@ -585,7 +585,7 @@ export function WorkPage({ onNavigate, onStartProject }: WorkPageProps) {
             <div className="lg:col-span-7">
               <h2
                 ref={ctaHeadingRef}
-                className="font-heading text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
+                className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[68px] lg:text-[84px] leading-[0.92] tracking-[0.015em] uppercase text-[#0D0D0D]"
               >
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">

@@ -136,7 +136,7 @@ export function ServiceHero({ service, onStartProject }: ServiceHeroProps) {
 
             <h1
               ref={headlineRef}
-              className="font-heading text-[52px] sm:text-[72px] lg:text-[92px] xl:text-[104px] leading-[0.91] tracking-[0.012em] uppercase text-white"
+              className="font-heading text-[42px] min-[375px]:text-[52px] sm:text-[72px] lg:text-[92px] xl:text-[104px] leading-[0.91] tracking-[0.012em] uppercase text-white"
             >
               <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                 <span data-service-hero-line className="block">

@@ -29,6 +29,7 @@ export function Header({
   const progressBarRef = useRef<HTMLDivElement | null>(null);
   const servicesItemWrapRef = useRef<HTMLDivElement | null>(null);
   const servicesTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileMenuBtnRef = useRef<HTMLButtonElement | null>(null);
   const firstMegaLinkRef = useRef<HTMLAnchorElement | null>(null);
   const closeHoverTimeoutRef = useRef<number | null>(null);
 
@@ -138,6 +139,7 @@ export function Header({
         }
         if (mobileMenuOpen) {
           setMobileMenuOpen(false);
+          mobileMenuBtnRef.current?.focus();
         }
       }
     };
@@ -400,6 +402,7 @@ export function Header({
             </div>
 
             <button
+              ref={mobileMenuBtnRef}
               type="button"
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
               aria-expanded={mobileMenuOpen}

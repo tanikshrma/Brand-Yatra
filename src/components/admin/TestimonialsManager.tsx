@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Eye, EyeOff, Plus, RefreshCw, Star, Trash2, Upload } from 'lucide-react';
 import {
   deleteTestimonial,
   listAllTestimonials,
@@ -11,20 +11,25 @@ import { useCms } from '../../context/CmsContext';
 import { MediaPickerModal } from './MediaPickerModal';
 import {
   AdminButton,
+  AdminCardSkeleton,
   AdminEmptyState,
   AdminErrorState,
-  AdminLoadingRows,
   ConfirmDialog,
   Field,
-  Modal,
-  SectionHeader,
+  ImageUploadField,
+  PageHeader,
+  SearchInput,
+  SegmentedTabs,
+  SideDrawer,
   StatusLabel,
   TextArea,
   TextInput,
   ToggleSwitch,
+  UnsavedChangesBanner,
   extractErrorMessage,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
 
 function makeEmptyTestimonial(nextOrder: number): TestimonialRecord {
@@ -57,12 +62,22 @@ export function TestimonialsManager({
   const [items, setItems] = useState<TestimonialRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
+
   const [editing, setEditing] = useState<TestimonialRecord | null>(null);
+  const [baseline, setBaseline] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [mediaOpen, setMediaOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<TestimonialRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () => Boolean(editing) && JSON.stringify(editing) !== baseline,
+    [editing, baseline]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -79,6 +94,13 @@ export function TestimonialsManager({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const openEditor = (item: TestimonialRecord, creating: boolean) => {
+    const cloned = structuredClone(item);
+    setIsNew(creating);
+    setEditing(cloned);
+    setBaseline(JSON.stringify(cloned));
+  };
 
   const handleSave = async (nextStatus?: 'draft' | 'published') => {
     if (!editing) return;
@@ -124,11 +146,36 @@ export function TestimonialsManager({
     }
   };
 
+  const counts = useMemo(
+    () => ({
+      all: items.length,
+      published: items.filter((i) => i.status === 'published').length,
+      draft: items.filter((i) => i.status === 'draft').length,
+    }),
+    [items]
+  );
+
+  const filtered = useMemo(() => {
+    return items.filter((item) => {
+      const q = query.trim().toLowerCase();
+      if (
+        q &&
+        !item.clientName.toLowerCase().includes(q) &&
+        !item.company.toLowerCase().includes(q) &&
+        !item.quote.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (statusFilter !== 'all' && item.status !== statusFilter) return false;
+      return true;
+    });
+  }, [items, query, statusFilter]);
+
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Testimonials"
-        description="Add only genuine, verified client testimonials. Testimonials appear publicly only when Published and Visible."
+        description="Manage verified client reviews. Testimonials appear on the public website only when Published and Visible."
         actions={
           <>
             <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
@@ -138,10 +185,7 @@ export function TestimonialsManager({
             <AdminButton
               variant="primary"
               size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyTestimonial(items.length + 1));
-              }}
+              onClick={() => openEditor(makeEmptyTestimonial(items.length + 1), true)}
             >
               <Plus className="w-4 h-4" />
               Add Testimonial
@@ -152,9 +196,27 @@ export function TestimonialsManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
+      <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search client, company, or quote…"
+          className="flex-1 max-w-sm"
+        />
+        <SegmentedTabs
+          value={statusFilter}
+          onChange={setStatusFilter}
+          tabs={[
+            { id: 'all', label: 'All', count: counts.all },
+            { id: 'published', label: 'Published', count: counts.published },
+            { id: 'draft', label: 'Draft', count: counts.draft },
+          ]}
+        />
+      </div>
+
       {loading ? (
-        <AdminLoadingRows rows={4} />
-      ) : items.length === 0 ? (
+        <AdminCardSkeleton cards={4} />
+      ) : filtered.length === 0 ? (
         <AdminEmptyState
           title="No verified testimonials yet"
           description="We never insert placeholder reviews. Add real client feedback whenever you have explicit permission to publish it."
@@ -162,10 +224,7 @@ export function TestimonialsManager({
             <AdminButton
               variant="primary"
               size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyTestimonial(1));
-              }}
+              onClick={() => openEditor(makeEmptyTestimonial(items.length + 1), true)}
             >
               Add First Testimonial
             </AdminButton>
@@ -173,36 +232,62 @@ export function TestimonialsManager({
         />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {items.map((item) => (
+          {filtered.map((item) => (
             <div key={item.id} className={`p-5 flex flex-col gap-4 ${t.surface}`}>
-              <p className={`text-sm leading-relaxed ${t.text}`}>“{item.quote}”</p>
-              <div className="mt-auto flex items-end justify-between gap-4 pt-3 border-t border-current/10">
-                <div>
-                  <p className={`text-sm font-medium ${t.text}`}>{item.clientName}</p>
-                  <p className={`text-xs ${t.textSubtle}`}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-0.5">
+                  {Array.from({ length: item.rating || 5 }).map((_, i) => (
+                    <Star
+                      key={i}
+                      className="w-3.5 h-3.5 text-[#D99B00] fill-[#F8C311]"
+                      aria-hidden="true"
+                    />
+                  ))}
+                </div>
+                {item.featured && (
+                  <span className={`text-[11px] font-medium ${t.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'}`}>
+                    Featured
+                  </span>
+                )}
+              </div>
+              <p className={`text-[13.5px] leading-relaxed ${t.text}`}>“{item.quote}”</p>
+              <div className={`mt-auto flex items-end justify-between gap-4 pt-3 border-t ${t.border}`}>
+                <div className="min-w-0">
+                  <p className={`text-[13.5px] font-semibold truncate ${t.text}`}>
+                    {item.clientName}
+                  </p>
+                  <p className={`text-[12px] truncate ${t.textSubtle}`}>
                     {[item.designation, item.company].filter(Boolean).join(' · ')}
                   </p>
                   <div className="mt-2 flex items-center gap-3">
                     <StatusLabel status={item.status} />
-                    <span className={`text-xs ${t.textSubtle}`}>
-                      {item.visible ? 'Visible' : 'Hidden'}
+                    <span className={`inline-flex items-center gap-1 text-[12px] ${t.textSubtle}`}>
+                      {item.visible ? (
+                        <>
+                          <Eye className="w-3.5 h-3.5" />
+                          Visible
+                        </>
+                      ) : (
+                        <>
+                          <EyeOff className="w-3.5 h-3.5" />
+                          Hidden
+                        </>
+                      )}
                     </span>
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  <AdminButton
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      setIsNew(false);
-                      setEditing(structuredClone(item));
-                    }}
-                  >
+                  <AdminButton size="sm" variant="secondary" onClick={() => openEditor(item, false)}>
                     Edit
                   </AdminButton>
                   {isSuperAdmin && (
-                    <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(item)}>
-                      <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
+                    <AdminButton
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setDeleteTarget(item)}
+                      aria-label={`Delete testimonial from ${item.company}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                     </AdminButton>
                   )}
                 </div>
@@ -212,7 +297,7 @@ export function TestimonialsManager({
         </div>
       )}
 
-      <Modal
+      <SideDrawer
         open={Boolean(editing)}
         title={isNew ? 'Add Testimonial' : `Edit Testimonial: ${editing?.company || ''}`}
         onClose={() => setEditing(null)}
@@ -224,7 +309,7 @@ export function TestimonialsManager({
                 Save Draft
               </AdminButton>
               <AdminButton variant="primary" onClick={() => handleSave('published')} disabled={saving}>
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
                 {saving ? 'Saving…' : 'Publish'}
               </AdminButton>
             </>
@@ -232,7 +317,15 @@ export function TestimonialsManager({
         }
       >
         {editing && (
-          <div className="space-y-4">
+          <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => setEditing(JSON.parse(baseline) as TestimonialRecord)}
+              onSave={() => handleSave('draft')}
+              saving={saving}
+              saveLabel="Save Draft"
+            />
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="Client Name" required>
                 <TextInput
@@ -267,17 +360,13 @@ export function TestimonialsManager({
                 />
               </Field>
             </div>
-            <Field label="Client Logo URL (optional)">
-              <div className="flex gap-2">
-                <TextInput
-                  value={editing.clientLogo || ''}
-                  onChange={(e) => setEditing({ ...editing, clientLogo: e.target.value })}
-                />
-                <AdminButton variant="secondary" size="sm" onClick={() => setMediaOpen(true)}>
-                  Pick
-                </AdminButton>
-              </div>
-            </Field>
+            <ImageUploadField
+              label="Client Logo (optional)"
+              value={editing.clientLogo || ''}
+              onChange={(next) => setEditing({ ...editing, clientLogo: next })}
+              onPick={() => setMediaOpen(true)}
+              buttonLabel="Browse"
+            />
             <Field label="Quote" required>
               <TextArea
                 rows={4}
@@ -299,7 +388,7 @@ export function TestimonialsManager({
             </div>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <MediaPickerModal
         open={mediaOpen}

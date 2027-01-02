@@ -400,7 +400,7 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
   const isInvitePage = Boolean(inviteParams);
 
   return (
-    <div className="min-h-screen bg-[#0D0D0D] text-[#F5F5F5] flex flex-col justify-between">
+    <div className="by-admin-shell min-h-screen bg-[#0D0D0D] text-[#F5F5F5] flex flex-col justify-between">
       <header className="flex items-center justify-between px-6 sm:px-10 h-16 border-b border-[#222222]">
         <button type="button" onClick={onNavigateHome} className="focus:outline-none">
           <BrandLogo size="sm" variant="white" />
@@ -416,11 +416,11 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
       </header>
 
       <main className="flex-1 flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-md border border-[#242424] bg-[#141414] p-8 sm:p-10">
+        <div className="w-full max-w-md rounded-[4px] border border-[#242424] bg-[#141414] p-8 sm:p-10">
           <p className="text-[11px] uppercase tracking-[0.16em] text-[#F8C311] font-medium">
             Brand Yatra Studio
           </p>
-          <h1 className="mt-2 font-heading text-4xl tracking-wide leading-none text-white">
+          <h1 className="mt-2 font-admin-display text-[40px] font-normal tracking-[0.025em] leading-[1.02] text-white">
             {isInvitePage ? 'Accept Invitation' : 'Admin Console'}
           </h1>
           <p className="mt-3 text-sm text-[#A3A3A3]">

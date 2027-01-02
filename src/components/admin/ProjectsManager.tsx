@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ArrowDown, ArrowUp, Eye, ExternalLink, Plus, RefreshCw, Search, Star, Trash2, Upload } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ExternalLink,
+  Eye,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
+  Plus,
+  RefreshCw,
+  Star,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import {
   deleteProject,
   listAllClients,
@@ -13,23 +26,32 @@ import { useCms } from '../../context/CmsContext';
 import { MediaPickerModal } from './MediaPickerModal';
 import {
   AdminButton,
+  AdminCardSkeleton,
   AdminEmptyState,
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
+  ImageUploadField,
   Modal,
-  SectionHeader,
+  PageHeader,
+  PaginationBar,
+  SearchInput,
+  SegmentedTabs,
   SelectInput,
+  SideDrawer,
   StatusLabel,
   TextArea,
   TextInput,
   ToggleSwitch,
+  UnsavedChangesBanner,
   extractErrorMessage,
   safeExternalUrl,
   slugify,
   useAdminTheme,
   useToast,
+  useUnsavedGuard,
 } from './ui';
 
 const CATEGORIES: PortfolioCategory[] = [
@@ -39,6 +61,8 @@ const CATEGORIES: PortfolioCategory[] = [
   'Social Media',
   'Creative Studio',
 ];
+
+const PAGE_SIZE = 12;
 
 function makeEmptyProject(nextOrder: number): CmsProjectRecord {
   return {
@@ -97,14 +121,23 @@ export function ProjectsManager({
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [catFilter, setCatFilter] = useState<string>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
+  const [pageIdx, setPageIdx] = useState(1);
 
   const [editing, setEditing] = useState<CmsProjectRecord | null>(null);
+  const [baseline, setBaseline] = useState('');
   const [isNew, setIsNew] = useState(false);
   const [saving, setSaving] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [mediaTarget, setMediaTarget] = useState<'cover' | 'gallery' | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CmsProjectRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const isDirty = useMemo(
+    () => Boolean(editing) && JSON.stringify(editing) !== baseline,
+    [editing, baseline]
+  );
+  useUnsavedGuard(isDirty);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -123,6 +156,17 @@ export function ProjectsManager({
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    setPageIdx(1);
+  }, [query, statusFilter, catFilter]);
+
+  const openEditor = (proj: CmsProjectRecord, creating: boolean) => {
+    const cloned = structuredClone(proj);
+    setIsNew(creating);
+    setEditing(cloned);
+    setBaseline(JSON.stringify(cloned));
+  };
 
   const handleSave = async (nextStatus?: 'draft' | 'published') => {
     if (!editing) return;
@@ -192,6 +236,15 @@ export function ProjectsManager({
     }
   };
 
+  const counts = useMemo(
+    () => ({
+      all: projects.length,
+      published: projects.filter((p) => p.status === 'published').length,
+      draft: projects.filter((p) => p.status === 'draft').length,
+    }),
+    [projects]
+  );
+
   const filtered = useMemo(() => {
     return projects.filter((p) => {
       const q = query.trim().toLowerCase();
@@ -209,9 +262,16 @@ export function ProjectsManager({
     });
   }, [projects, query, statusFilter, catFilter]);
 
+  const paged = useMemo(
+    () => filtered.slice((pageIdx - 1) * PAGE_SIZE, pageIdx * PAGE_SIZE),
+    [filtered, pageIdx]
+  );
+
+  const canReorder = statusFilter === 'all' && catFilter === 'all' && !query.trim() && pageIdx === 1;
+
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Projects"
         description="Manage portfolio case studies, gallery uploads, featured flags, display order, live URLs, and SEO metadata."
         actions={
@@ -223,10 +283,7 @@ export function ProjectsManager({
             <AdminButton
               variant="primary"
               size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyProject(projects.length + 1));
-              }}
+              onClick={() => openEditor(makeEmptyProject(projects.length + 1), true)}
             >
               <Plus className="w-4 h-4" />
               New Project
@@ -237,16 +294,13 @@ export function ProjectsManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
-      <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
-        <div className="relative flex-1 max-w-sm">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search projects, clients, or slugs…"
-            className="pl-9"
-          />
-        </div>
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search projects, clients, or slugs…"
+          className="flex-1 max-w-sm"
+        />
         <div className="flex flex-wrap items-center gap-2">
           <SelectInput value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="w-auto">
             <option value="all">All Categories</option>
@@ -256,20 +310,54 @@ export function ProjectsManager({
               </option>
             ))}
           </SelectInput>
-          <SelectInput
+          <SegmentedTabs
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | 'published' | 'draft')}
-            className="w-auto"
+            onChange={setStatusFilter}
+            tabs={[
+              { id: 'all', label: 'All', count: counts.all },
+              { id: 'published', label: 'Published', count: counts.published },
+              { id: 'draft', label: 'Draft', count: counts.draft },
+            ]}
+          />
+          <div
+            className={`inline-flex items-center p-1 rounded-[4px] border ${t.border} ${
+              t.isDark ? 'bg-[#101010]' : 'bg-[#EFEFEB]'
+            }`}
           >
-            <option value="all">All Statuses</option>
-            <option value="published">Published</option>
-            <option value="draft">Draft</option>
-          </SelectInput>
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-label="Gallery view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'grid'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('table')}
+              aria-label="Table view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'table'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
       {loading ? (
-        <AdminLoadingRows rows={6} />
+        viewMode === 'grid' ? <AdminCardSkeleton cards={6} /> : <AdminLoadingRows rows={6} />
       ) : filtered.length === 0 ? (
         <AdminEmptyState
           title="No projects found"
@@ -278,39 +366,112 @@ export function ProjectsManager({
             <AdminButton
               variant="primary"
               size="sm"
-              onClick={() => {
-                setIsNew(true);
-                setEditing(makeEmptyProject(projects.length + 1));
-              }}
+              onClick={() => openEditor(makeEmptyProject(projects.length + 1), true)}
             >
               Add Project
             </AdminButton>
           }
         />
+      ) : viewMode === 'grid' ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {paged.map((proj) => (
+              <div key={proj.slug} className={`flex flex-col overflow-hidden group ${t.surface}`}>
+                <button
+                  type="button"
+                  onClick={() => openEditor(proj, false)}
+                  className={`aspect-16/10 overflow-hidden relative flex items-center justify-center ${t.surfaceAlt} cursor-pointer`}
+                >
+                  {proj.coverImage ? (
+                    <img
+                      src={proj.coverImage}
+                      alt={proj.coverImageAlt || proj.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                    />
+                  ) : (
+                    <ImageIcon className={`w-8 h-8 ${t.textSubtle}`} />
+                  )}
+                </button>
+                <div className="p-4 flex-1 flex flex-col gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-[11.5px] truncate ${t.textSubtle}`}>
+                        {proj.clientName} · {proj.category}
+                      </span>
+                      {proj.featured && (
+                        <Star className="w-3.5 h-3.5 text-[#D99B00] fill-[#F8C311] shrink-0" />
+                      )}
+                    </div>
+                    <h3 className={`mt-1 text-[15px] font-semibold truncate ${t.text}`}>
+                      {proj.title}
+                    </h3>
+                    <p className={`text-[12px] font-mono truncate ${t.textSubtle}`}>
+                      /work/{proj.slug}
+                    </p>
+                  </div>
+                  <div className={`mt-auto pt-3 border-t ${t.border} flex items-center justify-between gap-2`}>
+                    <StatusLabel status={proj.status} />
+                    <div className="flex items-center gap-1">
+                      <AdminButton size="sm" variant="secondary" onClick={() => openEditor(proj, false)}>
+                        Edit
+                      </AdminButton>
+                      {isSuperAdmin && (
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDeleteTarget(proj)}
+                          aria-label={`Delete ${proj.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                        </AdminButton>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <PaginationBar
+            total={filtered.length}
+            page={pageIdx}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPageIdx}
+          />
+        </div>
       ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-4 font-medium w-16">Order</th>
-                <th className="py-3 px-4 font-medium">Project</th>
-                <th className="py-3 px-4 font-medium">Client</th>
-                <th className="py-3 px-4 font-medium">Category</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
+        <DataTableShell
+          footer={
+            <PaginationBar
+              total={filtered.length}
+              page={pageIdx}
+              pageSize={PAGE_SIZE}
+              onPageChange={setPageIdx}
+            />
+          }
+        >
+          <table className="w-full text-left text-[13px]">
+            <thead className={t.tableHeaderBg}>
+              <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                <th className="py-2.5 px-4 font-medium w-20">Order</th>
+                <th className="py-2.5 px-4 font-medium">Project</th>
+                <th className="py-2.5 px-4 font-medium">Client</th>
+                <th className="py-2.5 px-4 font-medium">Category</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {filtered.map((proj, idx) => (
-                <tr key={proj.slug} className={t.hoverBg}>
+              {paged.map((proj, idx) => (
+                <tr key={proj.slug} className={`transition-colors ${t.hoverBg}`}>
                   <td className="py-3 px-4 tabular-nums">
                     <div className="inline-flex items-center gap-1">
-                      <span className={`text-xs w-5 ${t.textSubtle}`}>{proj.sortOrder}</span>
+                      <span className={`text-[12px] w-5 ${t.textSubtle}`}>{proj.sortOrder}</span>
                       <button
                         type="button"
                         onClick={() => handleReorder(idx, -1)}
-                        disabled={idx === 0 || statusFilter !== 'all' || catFilter !== 'all' || Boolean(query)}
-                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311]"
+                        disabled={idx === 0 || !canReorder}
+                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311] cursor-pointer"
                         aria-label="Move up"
                       >
                         <ArrowUp className="w-3.5 h-3.5" />
@@ -318,8 +479,8 @@ export function ProjectsManager({
                       <button
                         type="button"
                         onClick={() => handleReorder(idx, 1)}
-                        disabled={idx === projects.length - 1 || statusFilter !== 'all' || catFilter !== 'all' || Boolean(query)}
-                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311]"
+                        disabled={idx === projects.length - 1 || !canReorder}
+                        className="p-0.5 disabled:opacity-25 hover:text-[#F8C311] cursor-pointer"
                         aria-label="Move down"
                       >
                         <ArrowDown className="w-3.5 h-3.5" />
@@ -328,45 +489,51 @@ export function ProjectsManager({
                   </td>
                   <td className="py-3 px-4">
                     <div className="flex items-center gap-3">
-                      {proj.coverImage ? (
-                        <img
-                          src={proj.coverImage}
-                          alt={proj.coverImageAlt || proj.title}
-                          referrerPolicy="no-referrer"
-                          className="w-12 h-8 object-cover shrink-0 bg-[#1A1A1A]"
-                        />
-                      ) : (
-                        <div className="w-12 h-8 bg-[#1A1A1A] shrink-0" />
-                      )}
+                      <div
+                        className={`w-12 h-8 rounded-[4px] overflow-hidden shrink-0 border ${t.border} ${t.surfaceAlt} flex items-center justify-center`}
+                      >
+                        {proj.coverImage ? (
+                          <img
+                            src={proj.coverImage}
+                            alt={proj.coverImageAlt || proj.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <ImageIcon className={`w-3.5 h-3.5 ${t.textSubtle}`} />
+                        )}
+                      </div>
                       <div className="min-w-0">
                         <p className={`font-medium flex items-center gap-1.5 ${t.text}`}>
                           <span className="truncate">{proj.title}</span>
-                          {proj.featured && <Star className="w-3.5 h-3.5 text-[#F8C311] shrink-0" />}
+                          {proj.featured && (
+                            <Star className="w-3.5 h-3.5 text-[#D99B00] fill-[#F8C311] shrink-0" />
+                          )}
                         </p>
-                        <p className={`text-xs font-mono truncate ${t.textSubtle}`}>/work/{proj.slug}</p>
+                        <p className={`text-[12px] font-mono truncate ${t.textSubtle}`}>
+                          /work/{proj.slug}
+                        </p>
                       </div>
                     </div>
                   </td>
-                  <td className={`py-3 px-4 text-xs ${t.textMuted}`}>{proj.clientName}</td>
-                  <td className={`py-3 px-4 text-xs ${t.textMuted}`}>{proj.category}</td>
+                  <td className={`py-3 px-4 text-[12.5px] ${t.textMuted}`}>{proj.clientName}</td>
+                  <td className={`py-3 px-4 text-[12.5px] ${t.textMuted}`}>{proj.category}</td>
                   <td className="py-3 px-4">
                     <StatusLabel status={proj.status} />
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
-                      <AdminButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => {
-                          setIsNew(false);
-                          setEditing(structuredClone(proj));
-                        }}
-                      >
+                      <AdminButton size="sm" variant="secondary" onClick={() => openEditor(proj, false)}>
                         Edit
                       </AdminButton>
                       {isSuperAdmin && (
-                        <AdminButton size="sm" variant="ghost" onClick={() => setDeleteTarget(proj)}>
-                          <Trash2 className="w-3.5 h-3.5 text-[#F87171]" />
+                        <AdminButton
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDeleteTarget(proj)}
+                          aria-label={`Delete ${proj.title}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
                         </AdminButton>
                       )}
                     </div>
@@ -375,11 +542,11 @@ export function ProjectsManager({
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableShell>
       )}
 
-      {/* Editor Modal */}
-      <Modal
+      {/* Side Drawer Editor */}
+      <SideDrawer
         open={Boolean(editing)}
         title={isNew ? 'New Project' : `Edit Project: ${editing?.title || ''}`}
         subtitle={editing?.slug ? `/work/${editing.slug}` : undefined}
@@ -389,14 +556,14 @@ export function ProjectsManager({
           editing && (
             <>
               <AdminButton variant="secondary" onClick={() => setPreviewOpen(true)}>
-                <Eye className="w-4 h-4" />
+                <Eye className="w-3.5 h-3.5" />
                 Preview
               </AdminButton>
               <AdminButton variant="secondary" onClick={() => handleSave('draft')} disabled={saving}>
                 Save Draft
               </AdminButton>
               <AdminButton variant="primary" onClick={() => handleSave('published')} disabled={saving}>
-                <Upload className="w-4 h-4" />
+                <Upload className="w-3.5 h-3.5" />
                 {saving ? 'Saving…' : 'Publish'}
               </AdminButton>
             </>
@@ -405,6 +572,14 @@ export function ProjectsManager({
       >
         {editing && (
           <div className="space-y-5">
+            <UnsavedChangesBanner
+              visible={isDirty}
+              onDiscard={() => setEditing(JSON.parse(baseline) as CmsProjectRecord)}
+              onSave={() => handleSave('draft')}
+              saving={saving}
+              saveLabel="Save Draft"
+            />
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <Field label="Project Title" required>
                 <TextInput
@@ -518,17 +693,13 @@ export function ProjectsManager({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <Field label="Cover Image URL">
-                <div className="flex gap-2">
-                  <TextInput
-                    value={editing.coverImage}
-                    onChange={(e) => setEditing({ ...editing, coverImage: e.target.value })}
-                  />
-                  <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('cover')}>
-                    Upload
-                  </AdminButton>
-                </div>
-              </Field>
+              <ImageUploadField
+                label="Cover Image"
+                value={editing.coverImage}
+                onChange={(next) => setEditing({ ...editing, coverImage: next })}
+                onPick={() => setMediaTarget('cover')}
+                buttonLabel="Browse"
+              />
               <Field label="Live Website URL">
                 <TextInput
                   value={editing.liveUrl || ''}
@@ -599,7 +770,9 @@ export function ProjectsManager({
 
             <div className={`pt-4 border-t ${t.border} space-y-3`}>
               <div className="flex items-center justify-between">
-                <p className={`text-sm font-medium ${t.text}`}>Gallery Items ({editing.gallery.length})</p>
+                <p className={`text-[13.5px] font-semibold ${t.text}`}>
+                  Gallery Items ({editing.gallery.length})
+                </p>
                 <AdminButton variant="secondary" size="sm" onClick={() => setMediaTarget('gallery')}>
                   <Plus className="w-3.5 h-3.5" />
                   Add Gallery Media
@@ -607,12 +780,15 @@ export function ProjectsManager({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {editing.gallery.map((g, idx) => (
-                  <div key={idx} className={`p-3 flex gap-3 items-start ${t.surfaceAlt} border ${t.border}`}>
+                  <div
+                    key={idx}
+                    className={`p-3 rounded-[4px] flex gap-3 items-start ${t.surfaceAlt} border ${t.border}`}
+                  >
                     <img
                       src={g.src}
                       alt={g.alt}
                       referrerPolicy="no-referrer"
-                      className="w-16 h-12 object-cover shrink-0 bg-[#1A1A1A]"
+                      className="w-16 h-12 rounded-[4px] object-cover shrink-0 bg-[#1A1A1A]"
                     />
                     <div className="flex-1 min-w-0 space-y-1.5">
                       <TextInput
@@ -632,7 +808,7 @@ export function ProjectsManager({
                             gallery: editing.gallery.filter((_, i) => i !== idx),
                           })
                         }
-                        className="text-xs text-[#F87171] hover:underline"
+                        className="text-[12px] font-medium text-[#DC2626] hover:underline cursor-pointer"
                       >
                         Remove
                       </button>
@@ -658,7 +834,7 @@ export function ProjectsManager({
             </div>
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <Modal open={previewOpen} title="Project Preview" onClose={() => setPreviewOpen(false)} size="md">
         {editing && (
@@ -668,21 +844,25 @@ export function ProjectsManager({
                 src={editing.coverImage}
                 alt={editing.coverImageAlt || editing.title}
                 referrerPolicy="no-referrer"
-                className="w-full aspect-16/10 object-cover"
+                className="w-full rounded-[4px] aspect-16/10 object-cover"
               />
             )}
             <div>
-              <p className={`text-xs ${t.textSubtle}`}>
+              <p className={`text-[12px] ${t.textSubtle}`}>
                 {editing.clientName} · {editing.category} · {editing.status}
               </p>
-              <h4 className={`font-heading text-3xl mt-1 ${t.text}`}>{editing.title}</h4>
-              <p className={`mt-2 text-sm ${t.textMuted}`}>{editing.description}</p>
+              <h4 className={`font-admin-display text-[28px] font-normal tracking-[0.025em] leading-[1.08] mt-1 ${t.text}`}>
+                {editing.title}
+              </h4>
+              <p className={`mt-2 text-[13.5px] ${t.textMuted}`}>{editing.description}</p>
               {safeExternalUrl(editing.liveUrl) && (
                 <a
                   href={safeExternalUrl(editing.liveUrl) || '#'}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 mt-3 text-xs text-[#F8C311] underline"
+                  className={`inline-flex items-center gap-1.5 mt-3 text-[12.5px] font-medium underline ${
+                    t.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'
+                  }`}
                 >
                   Visit Live Site
                   <ExternalLink className="w-3.5 h-3.5" />

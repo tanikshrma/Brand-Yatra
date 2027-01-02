@@ -18,9 +18,12 @@ import {
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
   Modal,
-  SectionHeader,
+  PageHeader,
+  SearchInput,
+  SegmentedTabs,
   SelectInput,
   StatusLabel,
   TextInput,
@@ -81,6 +84,8 @@ export function AdminUsersManager({
   const [invites, setInvites] = useState<AdminInviteRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | AdminDirectoryStatus>('all');
 
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -299,6 +304,33 @@ export function AdminUsersManager({
 
     return combined.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
   }, [admins, invites]);
+
+  const statusCounts = useMemo(
+    () => ({
+      all: rows.length,
+      Active: rows.filter((r) => r.status === 'Active').length,
+      'Pending Invitation': rows.filter((r) => r.status === 'Pending Invitation').length,
+      Expired: rows.filter((r) => r.status === 'Expired').length,
+      Deactivated: rows.filter((r) => r.status === 'Deactivated').length,
+    }),
+    [rows]
+  );
+
+  const filteredRows = useMemo(() => {
+    return rows.filter((row) => {
+      const q = query.trim().toLowerCase();
+      if (
+        q &&
+        !row.displayName.toLowerCase().includes(q) &&
+        !row.email.toLowerCase().includes(q) &&
+        !row.role.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      if (statusFilter !== 'all' && row.status !== statusFilter) return false;
+      return true;
+    });
+  }, [rows, query, statusFilter]);
 
   if (!isSuperAdmin) {
     return (
@@ -520,7 +552,7 @@ export function AdminUsersManager({
 
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Admin Users & Roles"
         description="Super Admin only. Invite editors, manage active status, and synchronize server-side Firebase custom claims."
         actions={
@@ -546,29 +578,55 @@ export function AdminUsersManager({
 
       {error && <AdminErrorState message={error} onRetry={load} />}
 
+      {!loading && rows.length > 0 && (
+        <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
+          <SearchInput
+            value={query}
+            onChange={setQuery}
+            placeholder="Search name, email, or role…"
+            className="flex-1 max-w-sm"
+          />
+          <SegmentedTabs
+            value={statusFilter}
+            onChange={setStatusFilter}
+            tabs={[
+              { id: 'all', label: 'All', count: statusCounts.all },
+              { id: 'Active', label: 'Active', count: statusCounts.Active },
+              { id: 'Pending Invitation', label: 'Pending', count: statusCounts['Pending Invitation'] },
+              { id: 'Expired', label: 'Expired', count: statusCounts.Expired },
+              { id: 'Deactivated', label: 'Deactivated', count: statusCounts.Deactivated },
+            ]}
+          />
+        </div>
+      )}
+
       {loading ? (
         <AdminLoadingRows rows={4} />
-      ) : rows.length === 0 ? (
+      ) : filteredRows.length === 0 ? (
         <AdminEmptyState
-          title="No admin records found"
-          description="Invite a verified team member to grant CMS access."
+          title={rows.length === 0 ? 'No admin records found' : 'No matching administrators'}
+          description={
+            rows.length === 0
+              ? 'Invite a verified team member to grant CMS access.'
+              : 'Try adjusting your search or status filter.'
+          }
         />
       ) : (
-        <div className={`overflow-x-auto ${t.surface}`}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className={`border-b ${t.border} text-xs ${t.textSubtle}`}>
-                <th className="py-3 px-5 font-medium">Administrator</th>
-                <th className="py-3 px-4 font-medium">Role</th>
-                <th className="py-3 px-4 font-medium">Status</th>
-                <th className="py-3 px-4 font-medium">Accepted</th>
-                <th className="py-3 px-4 font-medium">Updated</th>
-                <th className="py-3 px-5 font-medium text-right">Actions</th>
+        <DataTableShell>
+          <table className="w-full text-left text-[13px]">
+            <thead className={t.tableHeaderBg}>
+              <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                <th className="py-2.5 px-5 font-medium">Administrator</th>
+                <th className="py-2.5 px-4 font-medium">Role</th>
+                <th className="py-2.5 px-4 font-medium">Status</th>
+                <th className="py-2.5 px-4 font-medium">Accepted</th>
+                <th className="py-2.5 px-4 font-medium">Updated</th>
+                <th className="py-2.5 px-5 font-medium text-right">Actions</th>
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {rows.map((row) => (
-                <tr key={row.key} className={t.hoverBg}>
+              {filteredRows.map((row) => (
+                <tr key={row.key} className={`transition-colors ${t.hoverBg}`}>
                   <td className="py-3 px-5">
                     <p className={`font-medium ${t.text}`}>{row.displayName}</p>
                     <p className={`text-xs ${t.textSubtle}`}>{row.email}</p>
@@ -650,7 +708,7 @@ export function AdminUsersManager({
               ))}
             </tbody>
           </table>
-        </div>
+        </DataTableShell>
       )}
 
       <Modal
@@ -699,9 +757,13 @@ export function AdminUsersManager({
           {inviteError && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 p-3 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+              className={`flex items-start gap-2.5 p-3 rounded-[4px] border text-[12px] leading-relaxed ${
+                t.isDark
+                  ? 'border-[#DC2626]/40 bg-[#DC2626]/10 text-[#FCA5A5]'
+                  : 'border-[#FECACA] bg-[#FEF2F2] text-[#991B1B]'
+              }`}
             >
-              <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 text-[#DC2626] shrink-0 mt-0.5" />
               <span>{inviteError}</span>
             </div>
           )}

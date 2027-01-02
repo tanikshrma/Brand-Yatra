@@ -212,7 +212,7 @@ export function Process() {
             <article
               key={number}
               data-process-card
-              className="group relative bg-white border border-[#0D0D0D]/12 p-8 sm:p-10 lg:p-11 flex flex-col justify-between transition-[border-color,box-shadow] duration-300 hover:border-[#0D0D0D]/35 hover:shadow-[0_18px_40px_-24px_rgba(13,13,13,0.2)]"
+              className="group relative bg-white border border-[#0D0D0D]/12 p-6 sm:p-10 lg:p-11 flex flex-col justify-between transition-[border-color,box-shadow] duration-300 hover:border-[#0D0D0D]/35 hover:shadow-[0_18px_40px_-24px_rgba(13,13,13,0.2)]"
             >
               {/* Top Row: Clean Unboxed Icon (Left) + Low-Opacity Step Number (Right) */}
               <div className="flex items-center justify-between gap-6 pb-6 border-b border-[#0D0D0D]/10">
@@ -223,7 +223,7 @@ export function Process() {
 
                 <span
                   aria-hidden="true"
-                  className="font-heading text-[60px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] transition-colors duration-300 group-hover:text-[#0D0D0D]/[0.18] select-none"
+                  className="font-heading text-[52px] sm:text-[68px] lg:text-[74px] leading-[0.78] tracking-[0.01em] tabular-nums text-[#0D0D0D]/[0.09] transition-colors duration-300 group-hover:text-[#0D0D0D]/[0.18] select-none"
                 >
                   {number}
                 </span>
@@ -235,7 +235,7 @@ export function Process() {
                   {phase}
                 </span>
 
-                <h3 className="font-heading text-[40px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5 transition-transform duration-300 ease-out group-hover:translate-x-1">
+                <h3 className="font-heading text-[34px] sm:text-[46px] lg:text-[50px] leading-[0.94] tracking-[0.018em] uppercase text-[#0D0D0D] mt-2.5 transition-transform duration-300 ease-out group-hover:translate-x-1">
                   {title}
                 </h3>
 

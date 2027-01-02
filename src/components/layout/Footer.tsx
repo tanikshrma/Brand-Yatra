@@ -71,7 +71,7 @@ export function Footer({
               <BrandLogo size="md" variant="white" />
             </a>
 
-            <p className="font-heading uppercase whitespace-nowrap text-[14.5px] min-[375px]:text-[17px] sm:text-[21px] lg:text-[14.5px] xl:text-[18.5px] 2xl:text-[20px] tracking-[0.018em] leading-none text-white mt-6">
+            <p className="font-heading uppercase whitespace-normal min-[360px]:whitespace-nowrap text-[14.5px] min-[375px]:text-[17px] sm:text-[21px] lg:text-[14.5px] xl:text-[18.5px] 2xl:text-[20px] tracking-[0.018em] leading-[1.1] min-[360px]:leading-none text-white mt-6">
               {globalCfg.tagline}
             </p>
 

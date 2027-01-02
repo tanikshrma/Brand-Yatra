@@ -46,6 +46,8 @@ export function MobileNavigation({
     }
 
     if (isOpen) {
+      const prevBodyOverflow = document.body.style.overflow;
+      document.body.style.overflow = 'hidden';
       stopScroll();
       const ctx = gsap.context(() => {
         const items = overlay.querySelectorAll('[data-mobile-nav-item]');
@@ -69,6 +71,7 @@ export function MobileNavigation({
 
       return () => {
         ctx.revert();
+        document.body.style.overflow = prevBodyOverflow;
         startScroll();
       };
     }

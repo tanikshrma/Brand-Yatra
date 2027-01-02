@@ -1,21 +1,27 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+} from 'react';
 import {
   Copy,
   Eye,
   EyeOff,
   FileText,
   Film,
+  Folder,
   Image as ImageIcon,
+  LayoutGrid,
+  List,
   RefreshCw,
-  Search,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
-import {
-  registerMediaAsset,
-  type CmsActor,
-} from '../../cms/repository';
+import { registerMediaAsset, type CmsActor } from '../../cms/repository';
 import {
   loadUnifiedMediaLibrary,
   type MediaSourceKind,
@@ -29,14 +35,17 @@ import {
 import { auth, db } from '../../lib/firebase';
 import {
   AdminButton,
+  AdminCardSkeleton,
   AdminEmptyState,
   AdminErrorState,
   AdminLoadingRows,
   ConfirmDialog,
+  DataTableShell,
   Field,
-  Modal,
-  SectionHeader,
+  PageHeader,
+  SearchInput,
   SelectInput,
+  SideDrawer,
   StatusLabel,
   TextInput,
   extractErrorMessage,
@@ -86,11 +95,14 @@ export function MediaManager({
   const [visibilityUpload, setVisibilityUpload] = useState<'published' | 'draft'>('published');
   const [uploading, setUploading] = useState(false);
   const [uploadStatusText, setUploadStatusText] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
 
   const [query, setQuery] = useState('');
+  const [folderFilter, setFolderFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'image' | 'video' | 'raw'>('all');
   const [visFilter, setVisFilter] = useState<'all' | 'published' | 'draft'>('all');
   const [sourceFilter, setSourceFilter] = useState<'all' | MediaSourceKind>('all');
+  const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
 
   const [previewItem, setPreviewItem] = useState<UnifiedMediaItem | null>(null);
   const [altDraft, setAltDraft] = useState('');
@@ -124,10 +136,12 @@ export function MediaManager({
     void load();
   }, [load]);
 
-  const handleUpload = async (e: ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = '';
+  const uploadFiles = async (files: File[]) => {
     if (files.length === 0) return;
+    if (configured === false) {
+      pushToast('Cloudinary credentials are not configured on the server.', 'error');
+      return;
+    }
     setUploading(true);
     let succeeded = 0;
     try {
@@ -172,6 +186,19 @@ export function MediaManager({
       setUploading(false);
       setUploadStatusText('');
     }
+  };
+
+  const handleUploadInput = async (e: ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = '';
+    await uploadFiles(files);
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const files = Array.from(e.dataTransfer.files || []);
+    await uploadFiles(files);
   };
 
   const handleCopyUrl = async (url: string) => {
@@ -283,6 +310,15 @@ export function MediaManager({
     }
   };
 
+  const availableFolders = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of assets) {
+      const f = item.folder || 'uncategorized';
+      counts.set(f, (counts.get(f) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [assets]);
+
   const filtered = useMemo(() => {
     return assets.filter((item) => {
       const q = query.trim().toLowerCase();
@@ -297,6 +333,7 @@ export function MediaManager({
       ) {
         return false;
       }
+      if (folderFilter !== 'all' && (item.folder || 'uncategorized') !== folderFilter) return false;
       if (typeFilter !== 'all' && (item.resourceType || 'image') !== typeFilter) return false;
       if (visFilter !== 'all' && (item.visibility || 'published') !== visFilter) return false;
       if (sourceFilter !== 'all') {
@@ -311,11 +348,11 @@ export function MediaManager({
       }
       return true;
     });
-  }, [assets, query, typeFilter, visFilter, sourceFilter]);
+  }, [assets, query, folderFilter, typeFilter, visFilter, sourceFilter]);
 
   return (
     <div className="space-y-6">
-      <SectionHeader
+      <PageHeader
         title="Media Library"
         description="Showing only images currently used across published website pages, projects, clients, services, articles, and testimonials."
         actions={
@@ -335,15 +372,27 @@ export function MediaManager({
       {error && <AdminErrorState message={error} onRetry={load} />}
 
       {warnings.length > 0 && (
-        <div className={`px-4 py-2.5 text-xs ${t.surfaceAlt} border ${t.border} ${t.textMuted}`}>
+        <div className={`px-4 py-2.5 rounded-[4px] text-[12.5px] ${t.surfaceAlt} border ${t.border} ${t.textMuted}`}>
           Some media sources could not be loaded completely: {warnings.join(' · ')}
         </div>
       )}
 
-      {/* Upload Toolbar */}
-      <div className={`p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-4 ${t.surface}`}>
+      {/* Drag-and-Drop Upload Panel */}
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (configured !== false) setIsDragging(true);
+        }}
+        onDragLeave={() => setIsDragging(false)}
+        onDrop={handleDrop}
+        className={`p-5 rounded-[4px] border transition-colors flex flex-col lg:flex-row lg:items-end justify-between gap-4 ${
+          isDragging
+            ? 'border-[#F8C311] bg-[#F8C311]/10'
+            : `${t.border} ${t.isDark ? 'bg-[#141414]' : 'bg-[#FFFFFF]'}`
+        }`}
+      >
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 max-w-xl">
-          <Field label="Upload Folder">
+          <Field label="Target Cloudinary Folder">
             <SelectInput value={folder} onChange={(e) => setFolder(e.target.value)}>
               {MEDIA_FOLDERS.map((f) => (
                 <option key={f} value={f}>
@@ -364,35 +413,36 @@ export function MediaManager({
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
-          {uploadStatusText && (
-            <span className={`text-xs ${t.textMuted}`}>{uploadStatusText}</span>
-          )}
-          <label className="inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium bg-[#F8C311] text-[#0D0D0D] hover:bg-[#e5b30f] transition-colors cursor-pointer whitespace-nowrap">
-            <Upload className="w-4 h-4" />
-            {uploading ? 'Uploading…' : 'Upload Images / Videos'}
+          <span className={`text-[12px] ${t.textSubtle}`}>
+            {uploadStatusText || (isDragging ? 'Drop files to upload' : 'Drag files here or browse')}
+          </span>
+          <label
+            className={`inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-[4px] text-[13px] font-semibold bg-[#F8C311] text-[#141414] hover:bg-[#E7B50E] transition-colors whitespace-nowrap ${
+              uploading || configured === false ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+            }`}
+          >
+            <Upload className="w-3.5 h-3.5" />
+            {uploading ? 'Uploading…' : 'Upload Media'}
             <input
               type="file"
               multiple
               accept="image/*,video/mp4,video/webm,application/pdf"
               className="sr-only"
-              onChange={handleUpload}
+              onChange={handleUploadInput}
               disabled={uploading || configured === false}
             />
           </label>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="flex flex-col md:flex-row gap-3 md:items-center justify-between">
-        <div className="relative flex-1 max-w-md">
-          <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${t.textSubtle}`} />
-          <TextInput
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by file name, URL, source, folder, or usage…"
-            className="pl-9"
-          />
-        </div>
+      {/* Filters + Explorer Controls */}
+      <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
+        <SearchInput
+          value={query}
+          onChange={setQuery}
+          placeholder="Search file name, URL, source, folder, or usage…"
+          className="flex-1 max-w-md"
+        />
         <div className="flex flex-wrap items-center gap-2">
           <SelectInput
             value={sourceFilter}
@@ -424,110 +474,273 @@ export function MediaManager({
             <option value="published">Published</option>
             <option value="draft">Draft</option>
           </SelectInput>
+          <div
+            className={`inline-flex items-center p-1 rounded-[4px] border ${t.border} ${
+              t.isDark ? 'bg-[#101010]' : 'bg-[#EFEFEB]'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('grid')}
+              aria-label="Grid view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'grid'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <LayoutGrid className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              aria-label="List view"
+              className={`p-1.5 rounded-[4px] cursor-pointer transition-colors ${
+                viewMode === 'list'
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white'
+                    : 'bg-white text-[#171717] shadow-[0_1px_2px_rgba(0,0,0,0.06)]'
+                  : t.textSubtle
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       </div>
 
-      {loading ? (
-        <AdminLoadingRows rows={6} />
-      ) : filtered.length === 0 ? (
-        <AdminEmptyState
-          title="No media assets found"
-          description="Try clearing your search or filters, or upload new images and videos above."
-        />
-      ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {filtered.map((item) => (
-            <div key={item.id} className={`flex flex-col overflow-hidden ${t.surface}`}>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewItem(item);
-                  setAltDraft(item.altText || '');
-                }}
-                className={`aspect-4/3 overflow-hidden relative flex items-center justify-center ${t.surfaceAlt} group`}
-              >
-                {item.resourceType === 'video' ? (
-                  <video src={item.url} className="w-full h-full object-cover" muted preload="metadata" />
-                ) : item.contentType?.startsWith('image/') && !failedThumbIds[item.id] ? (
-                  <img
-                    src={item.url}
-                    alt={item.altText || item.name}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    onError={() =>
-                      setFailedThumbIds((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
-                    }
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
-                  />
-                ) : item.contentType?.startsWith('image/') ? (
-                  <ImageIcon className={`w-10 h-10 ${t.textSubtle}`} />
-                ) : (
-                  <FileText className={`w-10 h-10 ${t.textSubtle}`} />
-                )}
-              </button>
-              <div className="p-3.5 flex-1 flex flex-col gap-2">
-                <div className="min-w-0">
-                  <p className={`text-sm font-medium truncate ${t.text}`} title={item.name}>
-                    {item.name}
-                  </p>
-                  <p className={`text-xs truncate tabular-nums ${t.textSubtle}`}>
-                    {item.sourceLabel} · {item.resourceType || 'image'} · {formatBytes(item.sizeBytes)}
-                    {item.createdAtMs ? ` · ${formatAdminDate(item.createdAtMs)}` : ''}
-                  </p>
-                  <p className={`mt-1 text-[11px] font-mono truncate ${t.textSubtle}`} title={item.url}>
-                    {item.url}
-                  </p>
-                </div>
-                <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-current/10">
-                  <StatusLabel status={item.visibility || 'published'} />
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleCopyUrl(item.url)}
-                      className={`p-1.5 ${t.textMuted} hover:text-[#F8C311] transition-colors`}
-                      title="Copy URL"
-                      aria-label="Copy URL"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    {isSuperAdmin && item.isRegistryBacked && item.cloudinaryPublicId && (
-                      <button
-                        type="button"
-                        onClick={() => setDeleteTarget(item)}
-                        className="p-1.5 text-[#A3A3A3] hover:text-[#F87171] transition-colors"
-                        title="Delete permanently"
-                        aria-label="Delete permanently"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+      <div className="grid grid-cols-1 lg:grid-cols-[210px_1fr] gap-5 items-start">
+        {/* Folder Explorer Rail */}
+        <aside className={`p-3 space-y-1 ${t.surface}`}>
+          <p className={`px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] ${t.textSubtle}`}>
+            Folders
+          </p>
+          <button
+            type="button"
+            onClick={() => setFolderFilter('all')}
+            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] text-[12.5px] cursor-pointer transition-colors ${
+              folderFilter === 'all'
+                ? t.isDark
+                  ? 'bg-[#232323] text-white font-medium'
+                  : 'bg-[#F2F2EE] text-[#171717] font-medium'
+                : `${t.textMuted} ${t.hoverBg}`
+            }`}
+          >
+            <span className="inline-flex items-center gap-2 truncate">
+              <Folder className="w-3.5 h-3.5 shrink-0" />
+              All Assets
+            </span>
+            <span className={`text-[11px] tabular-nums ${t.textSubtle}`}>{assets.length}</span>
+          </button>
+          {availableFolders.map(([name, count]) => (
+            <button
+              key={name}
+              type="button"
+              onClick={() => setFolderFilter(name)}
+              className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[4px] text-[12.5px] cursor-pointer transition-colors ${
+                folderFilter === name
+                  ? t.isDark
+                    ? 'bg-[#232323] text-white font-medium'
+                    : 'bg-[#F2F2EE] text-[#171717] font-medium'
+                  : `${t.textMuted} ${t.hoverBg}`
+              }`}
+            >
+              <span className="inline-flex items-center gap-2 truncate">
+                <Folder className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{name.replace(/^brand-yatra\//, '')}</span>
+              </span>
+              <span className={`text-[11px] tabular-nums ${t.textSubtle}`}>{count}</span>
+            </button>
+          ))}
+        </aside>
+
+        {/* Assets View */}
+        <div className="min-w-0">
+          {loading ? (
+            viewMode === 'grid' ? <AdminCardSkeleton cards={6} /> : <AdminLoadingRows rows={6} />
+          ) : filtered.length === 0 ? (
+            <AdminEmptyState
+              title="No media assets found"
+              description="Try clearing your search, folder, or filters, or upload new images and videos above."
+            />
+          ) : viewMode === 'grid' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+              {filtered.map((item) => (
+                <div key={item.id} className={`flex flex-col overflow-hidden ${t.surface}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPreviewItem(item);
+                      setAltDraft(item.altText || '');
+                    }}
+                    className={`aspect-4/3 overflow-hidden relative flex items-center justify-center ${t.surfaceAlt} group cursor-pointer`}
+                  >
+                    {item.resourceType === 'video' ? (
+                      <video src={item.url} className="w-full h-full object-cover" muted preload="metadata" />
+                    ) : item.contentType?.startsWith('image/') && !failedThumbIds[item.id] ? (
+                      <img
+                        src={item.url}
+                        alt={item.altText || item.name}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        onError={() =>
+                          setFailedThumbIds((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
+                        }
+                        className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                      />
+                    ) : item.contentType?.startsWith('image/') ? (
+                      <ImageIcon className={`w-9 h-9 ${t.textSubtle}`} />
+                    ) : (
+                      <FileText className={`w-9 h-9 ${t.textSubtle}`} />
                     )}
+                  </button>
+                  <div className="p-3.5 flex-1 flex flex-col gap-2">
+                    <div className="min-w-0">
+                      <p className={`text-[13px] font-medium truncate ${t.text}`} title={item.name}>
+                        {item.name}
+                      </p>
+                      <p className={`text-[11.5px] truncate tabular-nums ${t.textSubtle}`}>
+                        {item.sourceLabel} · {formatBytes(item.sizeBytes)}
+                        {item.createdAtMs ? ` · ${formatAdminDate(item.createdAtMs)}` : ''}
+                      </p>
+                      <p className={`mt-1 text-[11px] font-mono truncate ${t.textSubtle}`} title={item.url}>
+                        {item.url}
+                      </p>
+                    </div>
+                    <div className={`mt-auto pt-2.5 flex items-center justify-between gap-2 border-t ${t.border}`}>
+                      <StatusLabel status={item.visibility || 'published'} />
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyUrl(item.url)}
+                          className={`p-1.5 rounded-[4px] ${t.textMuted} hover:text-[#F8C311] transition-colors cursor-pointer`}
+                          title="Copy URL"
+                          aria-label="Copy URL"
+                        >
+                          <Copy className="w-3.5 h-3.5" />
+                        </button>
+                        {isSuperAdmin && item.isRegistryBacked && item.cloudinaryPublicId && (
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(item)}
+                            className={`p-1.5 rounded-[4px] ${t.textSubtle} hover:text-[#DC2626] transition-colors cursor-pointer`}
+                            title="Delete permanently"
+                            aria-label="Delete permanently"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ))}
             </div>
-          ))}
+          ) : (
+            <DataTableShell>
+              <table className="w-full text-left text-[13px]">
+                <thead className={t.tableHeaderBg}>
+                  <tr className={`border-b ${t.border} text-[12px] ${t.textSubtle}`}>
+                    <th className="py-2.5 px-4 font-medium">Asset</th>
+                    <th className="py-2.5 px-4 font-medium">Source</th>
+                    <th className="py-2.5 px-4 font-medium">Size</th>
+                    <th className="py-2.5 px-4 font-medium">Status</th>
+                    <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className={`divide-y ${t.divider}`}>
+                  {filtered.map((item) => (
+                    <tr key={item.id} className={`transition-colors ${t.hoverBg}`}>
+                      <td className="py-2.5 px-4">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPreviewItem(item);
+                            setAltDraft(item.altText || '');
+                          }}
+                          className="flex items-center gap-3 text-left min-w-0 cursor-pointer"
+                        >
+                          <div
+                            className={`w-11 h-8 rounded-[4px] overflow-hidden shrink-0 border ${t.border} ${t.surfaceAlt} flex items-center justify-center`}
+                          >
+                            {item.contentType?.startsWith('image/') && !failedThumbIds[item.id] ? (
+                              <img
+                                src={item.url}
+                                alt={item.altText || item.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <ImageIcon className={`w-3.5 h-3.5 ${t.textSubtle}`} />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className={`font-medium truncate max-w-[260px] ${t.text}`}>
+                              {item.name}
+                            </p>
+                            <p className={`text-[11px] font-mono truncate max-w-[260px] ${t.textSubtle}`}>
+                              {item.folder}
+                            </p>
+                          </div>
+                        </button>
+                      </td>
+                      <td className={`py-2.5 px-4 text-[12.5px] ${t.textMuted}`}>
+                        {item.sourceLabel}
+                      </td>
+                      <td className={`py-2.5 px-4 text-[12px] tabular-nums ${t.textSubtle}`}>
+                        {formatBytes(item.sizeBytes)}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <StatusLabel status={item.visibility || 'published'} />
+                      </td>
+                      <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1">
+                          <AdminButton
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleCopyUrl(item.url)}
+                          >
+                            Copy URL
+                          </AdminButton>
+                          {isSuperAdmin && item.isRegistryBacked && item.cloudinaryPublicId && (
+                            <AdminButton
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setDeleteTarget(item)}
+                              aria-label={`Delete ${item.name}`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5 text-[#DC2626]" />
+                            </AdminButton>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </DataTableShell>
+          )}
         </div>
-      )}
+      </div>
 
-      {/* Preview / Metadata Modal */}
-      <Modal
+      {/* Metadata Side Drawer */}
+      <SideDrawer
         open={Boolean(previewItem)}
         title={previewItem?.name || 'Media Details'}
         subtitle={
           previewItem
-            ? `${previewItem.sourceLabel} · ${previewItem.folder} · ${previewItem.contentType} · ${formatBytes(previewItem.sizeBytes)}`
+            ? `${previewItem.sourceLabel} · ${previewItem.folder} · ${formatBytes(previewItem.sizeBytes)}`
             : undefined
         }
         onClose={() => setPreviewItem(null)}
-        size="lg"
+        size="md"
         footer={
           previewItem && (
             <>
-              <AdminButton
-                variant="secondary"
-                onClick={() => handleCopyUrl(previewItem.url)}
-              >
-                <Copy className="w-4 h-4" />
+              <AdminButton variant="secondary" onClick={() => handleCopyUrl(previewItem.url)}>
+                <Copy className="w-3.5 h-3.5" />
                 Copy URL
               </AdminButton>
               {previewItem.isRegistryBacked && previewItem.cloudinaryPublicId && (
@@ -538,23 +751,20 @@ export function MediaManager({
                 >
                   {previewItem.visibility === 'draft' ? (
                     <>
-                      <Eye className="w-4 h-4" />
+                      <Eye className="w-3.5 h-3.5" />
                       Make Public
                     </>
                   ) : (
                     <>
-                      <EyeOff className="w-4 h-4" />
+                      <EyeOff className="w-3.5 h-3.5" />
                       Set Draft
                     </>
                   )}
                 </AdminButton>
               )}
               {isSuperAdmin && previewItem.isRegistryBacked && previewItem.cloudinaryPublicId && (
-                <AdminButton
-                  variant="danger"
-                  onClick={() => setDeleteTarget(previewItem)}
-                >
-                  <Trash2 className="w-4 h-4" />
+                <AdminButton variant="danger" onClick={() => setDeleteTarget(previewItem)}>
+                  <Trash2 className="w-3.5 h-3.5" />
                   Delete
                 </AdminButton>
               )}
@@ -564,15 +774,15 @@ export function MediaManager({
       >
         {previewItem && (
           <div className="space-y-5">
-            <div className={`overflow-hidden flex items-center justify-center max-h-[380px] ${t.surfaceAlt}`}>
+            <div className={`rounded-[4px] border ${t.border} overflow-hidden flex items-center justify-center max-h-[320px] ${t.surfaceAlt}`}>
               {previewItem.resourceType === 'video' ? (
-                <video src={previewItem.url} controls className="max-h-[380px] w-full" />
+                <video src={previewItem.url} controls className="max-h-[320px] w-full" />
               ) : previewItem.contentType?.startsWith('image/') && !failedThumbIds[previewItem.id] ? (
                 <img
                   src={previewItem.url}
                   alt={previewItem.altText || previewItem.name}
                   referrerPolicy="no-referrer"
-                  className="max-h-[380px] object-contain"
+                  className="max-h-[320px] object-contain"
                 />
               ) : (
                 <div className="py-12 flex flex-col items-center gap-2">
@@ -585,7 +795,7 @@ export function MediaManager({
                     href={previewItem.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="text-sm text-[#F8C311] underline"
+                    className={`text-[13px] underline ${t.isDark ? 'text-[#F8C311]' : 'text-[#A16207]'}`}
                   >
                     Open File
                   </a>
@@ -594,22 +804,27 @@ export function MediaManager({
             </div>
 
             <Field label="Image URL">
-              <TextInput value={previewItem.url} readOnly onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+              <TextInput
+                value={previewItem.url}
+                readOnly
+                onFocus={(e) => e.currentTarget.select()}
+                className="font-mono text-[12px]"
+              />
             </Field>
 
             {previewItem.usedIn.length > 0 && (
               <div className="space-y-1.5">
-                <p className={`text-xs font-medium ${t.textMuted}`}>Used In</p>
-                <p className={`text-xs leading-relaxed ${t.textSubtle}`}>
+                <p className={`text-[12.5px] font-medium ${t.text}`}>Used In</p>
+                <p className={`text-[12.5px] leading-relaxed ${t.textSubtle}`}>
                   {previewItem.usedIn.join(' · ')}
                 </p>
               </div>
             )}
 
             {previewItem.isRegistryBacked ? (
-              <div className="flex flex-col sm:flex-row gap-3 items-end">
+              <div className="flex flex-col sm:flex-row gap-2.5 items-end">
                 <div className="flex-1 w-full">
-                  <Field label="Alt Text (for accessibility & SEO)">
+                  <Field label="Alt Text (accessibility & SEO)">
                     <TextInput
                       value={altDraft}
                       onChange={(e) => setAltDraft(e.target.value)}
@@ -618,17 +833,17 @@ export function MediaManager({
                   </Field>
                 </div>
                 <AdminButton variant="primary" onClick={handleSaveAlt} disabled={savingAlt}>
-                  {savingAlt ? 'Saving…' : 'Save Alt Text'}
+                  {savingAlt ? 'Saving…' : 'Save Alt'}
                 </AdminButton>
               </div>
             ) : (
-              <p className={`text-xs ${t.textSubtle}`}>
+              <p className={`text-[12.5px] leading-relaxed ${t.textSubtle}`}>
                 Read-only asset referenced from {previewItem.sourceLabel}. Copy its URL to reuse it anywhere without modifying or deleting the original file.
               </p>
             )}
           </div>
         )}
-      </Modal>
+      </SideDrawer>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

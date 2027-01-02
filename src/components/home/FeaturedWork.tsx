@@ -147,7 +147,7 @@ export function FeaturedWork({ onNavigate }: FeaturedWorkProps) {
                 <ProjectCoverVisual
                   project={leadProject}
                   size="hero"
-                  loading="eager"
+                  loading="lazy"
                 />
 
                 {/* High-Contrast Architectural Hover Label */}

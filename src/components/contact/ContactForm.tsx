@@ -184,7 +184,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
     'block text-[11px] font-semibold tracking-[0.13em] uppercase text-[#B5B5B5] mb-2.5';
 
   const getBoxInputClass = (hasErr: boolean, extra = '') =>
-    `w-full h-[54px] px-4 rounded-none bg-[#0D0D0D] border text-[15px] text-white placeholder:text-white/30 outline-none transition-colors ${
+    `w-full h-[54px] px-4 rounded-none bg-[#0D0D0D] border text-[16px] sm:text-[15px] text-white placeholder:text-white/30 outline-none transition-colors ${
       hasErr
         ? 'border-[#F8C311] focus:border-[#F8C311]'
         : 'border-[#2B2B2B] hover:border-white/30 focus:border-[#F8C311]'
@@ -210,7 +210,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                 START A CONVERSATION
               </span>
 
-              <h2 className="font-heading text-[50px] sm:text-[64px] lg:text-[76px] leading-[0.93] tracking-[0.015em] uppercase text-white">
+              <h2 className="font-heading text-[42px] min-[375px]:text-[50px] sm:text-[64px] lg:text-[76px] leading-[0.93] tracking-[0.015em] uppercase text-white">
                 <span className="block overflow-hidden py-[0.03em] -my-[0.02em]">
                   <span data-reveal-line className="block">
                     BIG IDEAS
@@ -577,7 +577,7 @@ export function ContactForm({ initialService, onNavigate }: ContactFormProps) {
                     aria-describedby={
                       fieldErrors.projectDetails ? 'contact-details-error' : undefined
                     }
-                    className={`w-full min-h-[148px] p-4 rounded-none bg-[#0D0D0D] border text-[15px] leading-[1.6] text-white placeholder:text-white/30 outline-none transition-colors resize-y ${
+                    className={`w-full min-h-[148px] p-4 rounded-none bg-[#0D0D0D] border text-[16px] sm:text-[15px] leading-[1.6] text-white placeholder:text-white/30 outline-none transition-colors resize-y ${
                       fieldErrors.projectDetails
                         ? 'border-[#F8C311] focus:border-[#F8C311]'
                         : 'border-[#2B2B2B] hover:border-white/30 focus:border-[#F8C311]'
