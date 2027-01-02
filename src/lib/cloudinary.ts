@@ -62,6 +62,51 @@ export async function fetchMediaServiceStatus(): Promise<{
   };
 }
 
+export interface ListedCloudinaryResource {
+  publicId: string;
+  secureUrl: string;
+  resourceType: 'image' | 'video' | 'raw';
+  uploadType: 'upload' | 'private' | 'authenticated';
+  folder: string;
+  format: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+  createdAtMs: number;
+  contentType: string;
+  filename: string;
+}
+
+export async function fetchCloudinaryResources(authInstance: Auth | null): Promise<{
+  configured: boolean;
+  resources: ListedCloudinaryResource[];
+  warnings?: string[];
+}> {
+  const token = await getIdToken(authInstance);
+  const res = await fetch('/api/media/list', {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/json',
+    },
+  });
+  const data = (await res.json().catch(() => null)) as {
+    ok?: boolean;
+    configured?: boolean;
+    resources?: ListedCloudinaryResource[];
+    warnings?: string[];
+    message?: string;
+  } | null;
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.message || `Unable to list Cloudinary assets (HTTP ${res.status}).`);
+  }
+  return {
+    configured: Boolean(data.configured),
+    resources: Array.isArray(data.resources) ? data.resources : [],
+    warnings: Array.isArray(data.warnings) ? data.warnings : undefined,
+  };
+}
+
 export async function uploadMediaWithSignature(params: {
   auth: Auth | null;
   file: File;

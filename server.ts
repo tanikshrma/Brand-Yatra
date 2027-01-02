@@ -18,6 +18,7 @@ import {
 import {
   getMediaStatusPayload,
   handleMediaDeleteRequest,
+  handleMediaListRequest,
   handleMediaSignRequest,
   handleMediaSignedUrlRequest,
   handleMediaVisibilityRequest,
@@ -145,6 +146,11 @@ async function createServer() {
 
   app.get('/api/media/status', (_req: Request, res: Response) => {
     res.status(200).json(getMediaStatusPayload());
+  });
+
+  app.get('/api/media/list', async (req: Request, res: Response) => {
+    const result = await handleMediaListRequest(req.headers.authorization);
+    res.status(result.statusCode).json(result.payload);
   });
 
   app.all('/api/media/sign', async (req: Request, res: Response) => {

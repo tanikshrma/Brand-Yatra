@@ -13,11 +13,14 @@ import {
 } from 'lucide-react';
 import { doc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
-  listMediaAssets,
   registerMediaAsset,
   type CmsActor,
 } from '../../cms/repository';
-import type { MediaAssetRecord } from '../../cms/types';
+import {
+  loadUnifiedMediaLibrary,
+  type MediaSourceKind,
+  type UnifiedMediaItem,
+} from '../../cms/mediaLibrary';
 import {
   deleteMediaAssetServer,
   fetchMediaServiceStatus,
@@ -71,11 +74,13 @@ export function MediaManager({
   const { t } = useAdminTheme();
   const { pushToast } = useToast();
 
-  const [assets, setAssets] = useState<MediaAssetRecord[]>([]);
+  const [assets, setAssets] = useState<UnifiedMediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [missingVars, setMissingVars] = useState<string[]>([]);
+  const [failedThumbIds, setFailedThumbIds] = useState<Record<string, boolean>>({});
 
   const [folder, setFolder] = useState('brand-yatra/media');
   const [visibilityUpload, setVisibilityUpload] = useState<'published' | 'draft'>('published');
@@ -85,25 +90,29 @@ export function MediaManager({
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | 'image' | 'video' | 'raw'>('all');
   const [visFilter, setVisFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [sourceFilter, setSourceFilter] = useState<'all' | MediaSourceKind>('all');
 
-  const [previewItem, setPreviewItem] = useState<MediaAssetRecord | null>(null);
+  const [previewItem, setPreviewItem] = useState<UnifiedMediaItem | null>(null);
   const [altDraft, setAltDraft] = useState('');
   const [savingAlt, setSavingAlt] = useState(false);
   const [togglingVis, setTogglingVis] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<MediaAssetRecord | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<UnifiedMediaItem | null>(null);
   const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setWarnings([]);
     try {
-      const [status, list] = await Promise.all([
+      const [status, library] = await Promise.all([
         fetchMediaServiceStatus(),
-        listMediaAssets(),
+        loadUnifiedMediaLibrary({ auth, onlyUsed: true }),
       ]);
       setConfigured(status.configured);
       setMissingVars(status.missingVars);
-      setAssets(list);
+      setAssets(library.items);
+      setWarnings(library.warnings);
+      setFailedThumbIds({});
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to load media assets.'));
     } finally {
@@ -152,7 +161,10 @@ export function MediaManager({
         });
         succeeded += 1;
       }
-      pushToast(`Uploaded ${succeeded} file(s) to Cloudinary.`, 'success');
+      pushToast(
+        `Uploaded ${succeeded} file(s) to Cloudinary. Assign and publish them in website content to display here.`,
+        'success'
+      );
       await load();
     } catch (err) {
       pushToast(extractErrorMessage(err, 'Media upload failed.'), 'error');
@@ -172,7 +184,7 @@ export function MediaManager({
   };
 
   const handleSaveAlt = async () => {
-    if (!previewItem) return;
+    if (!previewItem || !previewItem.isRegistryBacked) return;
     setSavingAlt(true);
     try {
       await updateDoc(doc(db, 'media', previewItem.id), {
@@ -191,9 +203,9 @@ export function MediaManager({
     }
   };
 
-  const handleToggleVisibility = async (item: MediaAssetRecord) => {
-    if (!item.cloudinaryPublicId) {
-      pushToast('Asset is missing Cloudinary publicId.', 'error');
+  const handleToggleVisibility = async (item: UnifiedMediaItem) => {
+    if (!item.isRegistryBacked || !item.cloudinaryPublicId) {
+      pushToast('Only registered Cloudinary uploads support visibility toggling.', 'error');
       return;
     }
     const nextVis = item.visibility === 'draft' ? 'published' : 'draft';
@@ -244,7 +256,7 @@ export function MediaManager({
   };
 
   const handleDeleteConfirm = async () => {
-    if (!deleteTarget || !isSuperAdmin) return;
+    if (!deleteTarget || !isSuperAdmin || !deleteTarget.isRegistryBacked) return;
     setDeleting(true);
     try {
       if (!deleteTarget.cloudinaryPublicId) {
@@ -278,21 +290,34 @@ export function MediaManager({
         q &&
         !item.name.toLowerCase().includes(q) &&
         !item.altText.toLowerCase().includes(q) &&
-        !item.folder.toLowerCase().includes(q)
+        !item.folder.toLowerCase().includes(q) &&
+        !item.url.toLowerCase().includes(q) &&
+        !item.sourceLabel.toLowerCase().includes(q) &&
+        !item.usedIn.some((u) => u.toLowerCase().includes(q))
       ) {
         return false;
       }
       if (typeFilter !== 'all' && (item.resourceType || 'image') !== typeFilter) return false;
       if (visFilter !== 'all' && (item.visibility || 'published') !== visFilter) return false;
+      if (sourceFilter !== 'all') {
+        if (sourceFilter === 'cloudinary') {
+          const isCld =
+            item.sources.includes('cloudinary') ||
+            /^https?:\/\/res\.cloudinary\.com\//i.test(item.url);
+          if (!isCld) return false;
+        } else if (!item.sources.includes(sourceFilter)) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [assets, query, typeFilter, visFilter]);
+  }, [assets, query, typeFilter, visFilter, sourceFilter]);
 
   return (
     <div className="space-y-6">
       <SectionHeader
         title="Media Library"
-        description="Signed Cloudinary uploads with folder controls, alt text editing, visibility toggles, and Super Admin deletion."
+        description="Showing only images currently used across published website pages, projects, clients, services, articles, and testimonials."
         actions={
           <AdminButton variant="secondary" size="sm" onClick={load} disabled={loading}>
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -303,11 +328,17 @@ export function MediaManager({
 
       {configured === false && (
         <AdminErrorState
-          message={`Cloudinary server credentials missing: ${missingVars.join(', ')}. Configure them in your server environment before uploading.`}
+          message={`Cloudinary server credentials missing: ${missingVars.join(', ')}. Existing website and CMS images remain visible below; configure credentials before uploading.`}
         />
       )}
 
       {error && <AdminErrorState message={error} onRetry={load} />}
+
+      {warnings.length > 0 && (
+        <div className={`px-4 py-2.5 text-xs ${t.surfaceAlt} border ${t.border} ${t.textMuted}`}>
+          Some media sources could not be loaded completely: {warnings.join(' · ')}
+        </div>
+      )}
 
       {/* Upload Toolbar */}
       <div className={`p-4 flex flex-col lg:flex-row lg:items-end justify-between gap-4 ${t.surface}`}>
@@ -358,11 +389,22 @@ export function MediaManager({
           <TextInput
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search by file name, alt text, or folder…"
+            placeholder="Search by file name, URL, source, folder, or usage…"
             className="pl-9"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <SelectInput
+            value={sourceFilter}
+            onChange={(e) => setSourceFilter(e.target.value as 'all' | MediaSourceKind)}
+            className="w-auto"
+          >
+            <option value="all">All Sources</option>
+            <option value="media_registry">Media Registry</option>
+            <option value="cloudinary">Cloudinary</option>
+            <option value="firestore_cms">CMS Records</option>
+            <option value="public_assets">Public Assets</option>
+          </SelectInput>
           <SelectInput
             value={typeFilter}
             onChange={(e) => setTypeFilter(e.target.value as 'all' | 'image' | 'video' | 'raw')}
@@ -390,7 +432,7 @@ export function MediaManager({
       ) : filtered.length === 0 ? (
         <AdminEmptyState
           title="No media assets found"
-          description="Upload images or videos above to build your centralized Cloudinary media library."
+          description="Try clearing your search or filters, or upload new images and videos above."
         />
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -405,23 +447,35 @@ export function MediaManager({
                 className={`aspect-4/3 overflow-hidden relative flex items-center justify-center ${t.surfaceAlt} group`}
               >
                 {item.resourceType === 'video' ? (
-                  <video src={item.url} className="w-full h-full object-cover" muted />
-                ) : item.contentType?.startsWith('image/') ? (
+                  <video src={item.url} className="w-full h-full object-cover" muted preload="metadata" />
+                ) : item.contentType?.startsWith('image/') && !failedThumbIds[item.id] ? (
                   <img
                     src={item.url}
                     alt={item.altText || item.name}
                     referrerPolicy="no-referrer"
+                    loading="lazy"
+                    onError={() =>
+                      setFailedThumbIds((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }))
+                    }
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                   />
+                ) : item.contentType?.startsWith('image/') ? (
+                  <ImageIcon className={`w-10 h-10 ${t.textSubtle}`} />
                 ) : (
                   <FileText className={`w-10 h-10 ${t.textSubtle}`} />
                 )}
               </button>
               <div className="p-3.5 flex-1 flex flex-col gap-2">
                 <div className="min-w-0">
-                  <p className={`text-sm font-medium truncate ${t.text}`}>{item.name}</p>
+                  <p className={`text-sm font-medium truncate ${t.text}`} title={item.name}>
+                    {item.name}
+                  </p>
                   <p className={`text-xs truncate tabular-nums ${t.textSubtle}`}>
-                    {item.resourceType || 'image'} · {formatBytes(item.sizeBytes)} · {formatAdminDate(item.createdAtMs)}
+                    {item.sourceLabel} · {item.resourceType || 'image'} · {formatBytes(item.sizeBytes)}
+                    {item.createdAtMs ? ` · ${formatAdminDate(item.createdAtMs)}` : ''}
+                  </p>
+                  <p className={`mt-1 text-[11px] font-mono truncate ${t.textSubtle}`} title={item.url}>
+                    {item.url}
                   </p>
                 </div>
                 <div className="mt-auto pt-2 flex items-center justify-between gap-2 border-t border-current/10">
@@ -436,7 +490,7 @@ export function MediaManager({
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
-                    {isSuperAdmin && (
+                    {isSuperAdmin && item.isRegistryBacked && item.cloudinaryPublicId && (
                       <button
                         type="button"
                         onClick={() => setDeleteTarget(item)}
@@ -461,7 +515,7 @@ export function MediaManager({
         title={previewItem?.name || 'Media Details'}
         subtitle={
           previewItem
-            ? `${previewItem.folder} · ${previewItem.contentType} · ${formatBytes(previewItem.sizeBytes)}`
+            ? `${previewItem.sourceLabel} · ${previewItem.folder} · ${previewItem.contentType} · ${formatBytes(previewItem.sizeBytes)}`
             : undefined
         }
         onClose={() => setPreviewItem(null)}
@@ -476,24 +530,26 @@ export function MediaManager({
                 <Copy className="w-4 h-4" />
                 Copy URL
               </AdminButton>
-              <AdminButton
-                variant="secondary"
-                onClick={() => handleToggleVisibility(previewItem)}
-                disabled={togglingVis}
-              >
-                {previewItem.visibility === 'draft' ? (
-                  <>
-                    <Eye className="w-4 h-4" />
-                    Make Public
-                  </>
-                ) : (
-                  <>
-                    <EyeOff className="w-4 h-4" />
-                    Set Draft
-                  </>
-                )}
-              </AdminButton>
-              {isSuperAdmin && (
+              {previewItem.isRegistryBacked && previewItem.cloudinaryPublicId && (
+                <AdminButton
+                  variant="secondary"
+                  onClick={() => handleToggleVisibility(previewItem)}
+                  disabled={togglingVis}
+                >
+                  {previewItem.visibility === 'draft' ? (
+                    <>
+                      <Eye className="w-4 h-4" />
+                      Make Public
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="w-4 h-4" />
+                      Set Draft
+                    </>
+                  )}
+                </AdminButton>
+              )}
+              {isSuperAdmin && previewItem.isRegistryBacked && previewItem.cloudinaryPublicId && (
                 <AdminButton
                   variant="danger"
                   onClick={() => setDeleteTarget(previewItem)}
@@ -511,7 +567,7 @@ export function MediaManager({
             <div className={`overflow-hidden flex items-center justify-center max-h-[380px] ${t.surfaceAlt}`}>
               {previewItem.resourceType === 'video' ? (
                 <video src={previewItem.url} controls className="max-h-[380px] w-full" />
-              ) : previewItem.contentType?.startsWith('image/') ? (
+              ) : previewItem.contentType?.startsWith('image/') && !failedThumbIds[previewItem.id] ? (
                 <img
                   src={previewItem.url}
                   alt={previewItem.altText || previewItem.name}
@@ -537,20 +593,39 @@ export function MediaManager({
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3 items-end">
-              <div className="flex-1 w-full">
-                <Field label="Alt Text (for accessibility & SEO)">
-                  <TextInput
-                    value={altDraft}
-                    onChange={(e) => setAltDraft(e.target.value)}
-                    placeholder="Describe this image clearly…"
-                  />
-                </Field>
+            <Field label="Image URL">
+              <TextInput value={previewItem.url} readOnly onFocus={(e) => e.currentTarget.select()} className="font-mono text-xs" />
+            </Field>
+
+            {previewItem.usedIn.length > 0 && (
+              <div className="space-y-1.5">
+                <p className={`text-xs font-medium ${t.textMuted}`}>Used In</p>
+                <p className={`text-xs leading-relaxed ${t.textSubtle}`}>
+                  {previewItem.usedIn.join(' · ')}
+                </p>
               </div>
-              <AdminButton variant="primary" onClick={handleSaveAlt} disabled={savingAlt}>
-                {savingAlt ? 'Saving…' : 'Save Alt Text'}
-              </AdminButton>
-            </div>
+            )}
+
+            {previewItem.isRegistryBacked ? (
+              <div className="flex flex-col sm:flex-row gap-3 items-end">
+                <div className="flex-1 w-full">
+                  <Field label="Alt Text (for accessibility & SEO)">
+                    <TextInput
+                      value={altDraft}
+                      onChange={(e) => setAltDraft(e.target.value)}
+                      placeholder="Describe this image clearly…"
+                    />
+                  </Field>
+                </div>
+                <AdminButton variant="primary" onClick={handleSaveAlt} disabled={savingAlt}>
+                  {savingAlt ? 'Saving…' : 'Save Alt Text'}
+                </AdminButton>
+              </div>
+            ) : (
+              <p className={`text-xs ${t.textSubtle}`}>
+                Read-only asset referenced from {previewItem.sourceLabel}. Copy its URL to reuse it anywhere without modifying or deleting the original file.
+              </p>
+            )}
           </div>
         )}
       </Modal>

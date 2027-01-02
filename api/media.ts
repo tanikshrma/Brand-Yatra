@@ -1,6 +1,7 @@
 import {
   getMediaStatusPayload,
   handleMediaDeleteRequest,
+  handleMediaListRequest,
   handleMediaSignRequest,
   handleMediaSignedUrlRequest,
   handleMediaVisibilityRequest,
@@ -21,10 +22,10 @@ interface ServerlessResponse {
   setHeader: (key: string, value: string) => void;
 }
 
-type MediaAction = 'status' | 'sign' | 'delete' | 'visibility' | 'signed-url';
+type MediaAction = 'status' | 'list' | 'sign' | 'delete' | 'visibility' | 'signed-url';
 
 const POST_ACTION_CONFIG: Record<
-  Exclude<MediaAction, 'status'>,
+  Exclude<MediaAction, 'status' | 'list'>,
   { route: string; errorCode: string; errorMessage: string }
 > = {
   sign: {
@@ -104,6 +105,36 @@ export default async function handler(
     return;
   }
 
+  if (action === 'list') {
+    if (req.method !== 'GET') {
+      res.setHeader('Allow', 'GET');
+      res.status(405).json({
+        ok: false,
+        code: 'METHOD_NOT_ALLOWED',
+        message: 'Method not allowed',
+      });
+      return;
+    }
+    try {
+      const authHeader = req.headers?.authorization ?? req.headers?.Authorization;
+      const result = await handleMediaListRequest(authHeader);
+      res.status(result.statusCode).json(result.payload);
+    } catch (err) {
+      logServerAdminDiagnostic({
+        route: '/api/media/list',
+        stage: 'handler_exception',
+        code: 'UNHANDLED_MEDIA_LIST_ERROR',
+        error: err,
+      });
+      res.status(500).json({
+        ok: false,
+        code: 'UNHANDLED_MEDIA_LIST_ERROR',
+        message: 'Unexpected error while listing Cloudinary media assets.',
+      });
+    }
+    return;
+  }
+
   if (!(action in POST_ACTION_CONFIG)) {
     res.status(404).json({
       ok: false,
@@ -113,7 +144,7 @@ export default async function handler(
     return;
   }
 
-  const typedAction = action as Exclude<MediaAction, 'status'>;
+  const typedAction = action as Exclude<MediaAction, 'status' | 'list'>;
   const config = POST_ACTION_CONFIG[typedAction];
 
   if (req.method !== 'POST') {

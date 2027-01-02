@@ -20,12 +20,18 @@ export interface AdminUserRecord {
   updatedAtMs: number;
 }
 
+export type AdminInviteStatus = 'pending' | 'accepted' | 'expired' | 'revoked';
+
 export interface AdminInviteRecord {
   email: string;
   displayName: string;
   role: AdminRole;
   active: boolean;
   invitedBy: string;
+  status?: AdminInviteStatus;
+  expiresAtMs?: number;
+  acceptedByUid?: string;
+  emailDelivered?: boolean;
   createdAtMs: number;
   updatedAtMs: number;
 }

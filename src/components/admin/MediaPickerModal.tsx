@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
 import { Check, Upload, Image as ImageIcon, Search } from 'lucide-react';
 import {
-  listMediaAssets,
   registerMediaAsset,
   type CmsActor,
 } from '../../cms/repository';
+import {
+  loadUnifiedMediaLibrary,
+  type UnifiedMediaItem,
+} from '../../cms/mediaLibrary';
 import type { MediaAssetRecord } from '../../cms/types';
 import { uploadMediaWithSignature } from '../../lib/cloudinary';
 import { auth } from '../../lib/firebase';
@@ -47,7 +50,7 @@ export function MediaPickerModal({
 }) {
   const { t } = useAdminTheme();
   const { pushToast } = useToast();
-  const [assets, setAssets] = useState<MediaAssetRecord[]>([]);
+  const [assets, setAssets] = useState<UnifiedMediaItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [folder, setFolder] = useState(defaultFolder);
@@ -57,8 +60,8 @@ export function MediaPickerModal({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const items = await listMediaAssets();
-      setAssets(items);
+      const library = await loadUnifiedMediaLibrary({ auth, onlyUsed: false });
+      setAssets(library.items);
     } catch (err) {
       pushToast(extractErrorMessage(err, 'Could not load media library.'), 'error');
     } finally {
@@ -126,7 +129,10 @@ export function MediaPickerModal({
     return (
       item.name.toLowerCase().includes(q) ||
       item.altText.toLowerCase().includes(q) ||
-      item.folder.toLowerCase().includes(q)
+      item.folder.toLowerCase().includes(q) ||
+      item.url.toLowerCase().includes(q) ||
+      item.sourceLabel.toLowerCase().includes(q) ||
+      item.usedIn.some((u) => u.toLowerCase().includes(q))
     );
   });
 
@@ -206,12 +212,13 @@ export function MediaPickerModal({
                 >
                   <div className={`aspect-4/3 overflow-hidden relative flex items-center justify-center ${t.surfaceAlt}`}>
                     {item.resourceType === 'video' ? (
-                      <video src={item.url} className="w-full h-full object-cover" muted />
+                      <video src={item.url} className="w-full h-full object-cover" muted preload="metadata" />
                     ) : item.contentType?.startsWith('image/') ? (
                       <img
                         src={item.url}
                         alt={item.altText || item.name}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
                         className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
                       />
                     ) : (
@@ -226,7 +233,7 @@ export function MediaPickerModal({
                   <div className="p-2.5">
                     <p className={`text-xs font-medium truncate ${t.text}`}>{item.name}</p>
                     <p className={`text-[11px] truncate ${t.textSubtle}`}>
-                      {item.folder} · {item.visibility || 'published'}
+                      {item.sourceLabel} · {item.folder}
                     </p>
                   </div>
                 </button>

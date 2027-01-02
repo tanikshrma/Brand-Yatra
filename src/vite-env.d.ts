@@ -11,4 +11,15 @@ interface FirebaseClientEnvConfig {
   databaseId: string;
 }
 
+interface PublicMediaAssetManifestEntry {
+  name: string;
+  url: string;
+  folder: string;
+  contentType: string;
+  resourceType: 'image' | 'video';
+  sizeBytes: number;
+  format: string;
+}
+
 declare const __FIREBASE_CLIENT_CONFIG__: FirebaseClientEnvConfig;
+declare const __PUBLIC_MEDIA_ASSETS__: PublicMediaAssetManifestEntry[];

@@ -513,6 +513,27 @@ export async function getSiteConfigDraft<K extends SiteConfigKey>(
   }
 }
 
+export async function listAllSiteConfig(): Promise<PartialSiteConfigMap> {
+  assertConfigured();
+  const path = COLLECTIONS.siteConfig;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(20)));
+    const map: PartialSiteConfigMap = {};
+    for (const d of snap.docs) {
+      const key = d.id as SiteConfigKey;
+      if ((SITE_CONFIG_KEYS as readonly string[]).includes(key)) {
+        const raw = d.data();
+        if (raw && typeof raw.payload === 'object' && raw.payload !== null) {
+          (map as Record<string, unknown>)[key] = raw.payload;
+        }
+      }
+    }
+    return map;
+  } catch (err) {
+    return handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
 export async function saveSiteConfigDraft<K extends SiteConfigKey>(
   actor: CmsActor,
   docKey: K,
@@ -1134,18 +1155,22 @@ export async function listMediaAssets(): Promise<MediaAssetRecord[]> {
   assertConfigured();
   const path = COLLECTIONS.media;
   try {
-    const snap = await getDocs(
-      query(collection(db, path), orderBy('createdAt', 'desc'), limit(250))
-    );
-    return snap.docs.map((d) => {
-      const raw = d.data();
-      return {
-        ...(omitRawTimestampFields(raw) as unknown as MediaAssetRecord),
-        id: d.id,
-        createdAtMs: timestampToMs(raw.createdAt),
-        updatedAtMs: timestampToMs(raw.updatedAt),
-      };
-    });
+    /* Avoid orderBy('createdAt') so legacy/imported docs without createdAt are never silently hidden */
+    const snap = await getDocs(query(collection(db, path), limit(500)));
+    return snap.docs
+      .map((d) => {
+        const raw = d.data();
+        return {
+          ...(omitRawTimestampFields(raw) as unknown as MediaAssetRecord),
+          id: d.id,
+          createdAtMs: timestampToMs(raw.createdAt),
+          updatedAtMs: timestampToMs(raw.updatedAt),
+        };
+      })
+      .sort(
+        (a, b) =>
+          (b.createdAtMs || b.updatedAtMs || 0) - (a.createdAtMs || a.updatedAtMs || 0)
+      );
   } catch (err) {
     return handleFirestoreError(err, OperationType.LIST, path);
   }
@@ -1237,6 +1262,48 @@ export async function listAdmins(actor: CmsActor): Promise<AdminUserRecord[]> {
         role: raw.role as AdminRole,
         active: Boolean(raw.active),
         addedBy: typeof raw.addedBy === 'string' ? raw.addedBy : undefined,
+        createdAtMs: timestampToMs(raw.createdAt),
+        updatedAtMs: timestampToMs(raw.updatedAt),
+      };
+    });
+  } catch (err) {
+    return handleFirestoreError(err, OperationType.LIST, path);
+  }
+}
+
+export async function listAdminInvites(actor: CmsActor): Promise<AdminInviteRecord[]> {
+  assertConfigured();
+  assertSuperAdmin(actor, 'listAdminInvites');
+  const path = COLLECTIONS.adminInvites;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(200)));
+    return snap.docs.map((d) => {
+      const raw = d.data();
+      const email = String(raw.email || d.id || '').trim().toLowerCase();
+      const expiresAtMs =
+        typeof raw.expiresAtMs === 'number' && Number.isFinite(raw.expiresAtMs)
+          ? raw.expiresAtMs
+          : timestampToMs(raw.expiresAt);
+      const rawStatus = typeof raw.status === 'string' ? raw.status : undefined;
+      const status =
+        rawStatus === 'pending' ||
+        rawStatus === 'accepted' ||
+        rawStatus === 'expired' ||
+        rawStatus === 'revoked'
+          ? rawStatus
+          : undefined;
+
+      /* Explicitly omit tokenHash so invitation secrets are never exposed to client state */
+      return {
+        email,
+        displayName: String(raw.displayName || email),
+        role: (raw.role === 'super_admin' ? 'super_admin' : 'editor') as AdminRole,
+        active: Boolean(raw.active),
+        invitedBy: String(raw.invitedBy || ''),
+        status,
+        expiresAtMs: expiresAtMs > 0 ? expiresAtMs : undefined,
+        acceptedByUid: typeof raw.acceptedByUid === 'string' ? raw.acceptedByUid : undefined,
+        emailDelivered: typeof raw.emailDelivered === 'boolean' ? raw.emailDelivered : undefined,
         createdAtMs: timestampToMs(raw.createdAt),
         updatedAtMs: timestampToMs(raw.updatedAt),
       };

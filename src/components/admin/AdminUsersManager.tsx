@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { AlertTriangle, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
 import {
+  listAdminInvites,
   listAdmins,
   updateAdminUser,
   type CmsActor,
 } from '../../cms/repository';
-import type { AdminRole, AdminUserRecord } from '../../cms/types';
+import type { AdminInviteRecord, AdminRole, AdminUserRecord } from '../../cms/types';
 import { auth } from '../../lib/firebase';
 import {
   AdminButton,
@@ -25,6 +26,40 @@ import {
   useToast,
 } from './ui';
 
+type AdminDirectoryStatus = 'Active' | 'Deactivated' | 'Pending Invitation' | 'Expired';
+
+type AdminDirectoryRow =
+  | {
+      kind: 'admin';
+      key: string;
+      displayName: string;
+      email: string;
+      role: AdminRole;
+      status: AdminDirectoryStatus;
+      updatedAtMs: number;
+      admin: AdminUserRecord;
+    }
+  | {
+      kind: 'invite';
+      key: string;
+      displayName: string;
+      email: string;
+      role: AdminRole;
+      status: AdminDirectoryStatus;
+      updatedAtMs: number;
+      expiresAtMs?: number;
+      invite: AdminInviteRecord;
+    };
+
+function resolveInviteStatus(invite: AdminInviteRecord, nowMs: number): AdminDirectoryStatus {
+  if (invite.status === 'accepted') return 'Active';
+  if (invite.status === 'revoked') return 'Deactivated';
+  if (invite.status === 'expired') return 'Expired';
+  if (invite.expiresAtMs && invite.expiresAtMs <= nowMs) return 'Expired';
+  if (!invite.active) return 'Deactivated';
+  return 'Pending Invitation';
+}
+
 export function AdminUsersManager({
   actor,
   isSuperAdmin,
@@ -36,6 +71,7 @@ export function AdminUsersManager({
   const { pushToast } = useToast();
 
   const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
+  const [invites, setInvites] = useState<AdminInviteRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +90,27 @@ export function AdminUsersManager({
     setLoading(true);
     setError(null);
     try {
-      setAdmins(await listAdmins(actor));
+      const [adminsResult, invitesResult] = await Promise.allSettled([
+        listAdmins(actor),
+        listAdminInvites(actor),
+      ]);
+
+      const errs: string[] = [];
+      if (adminsResult.status === 'fulfilled') {
+        setAdmins(adminsResult.value);
+      } else {
+        errs.push(extractErrorMessage(adminsResult.reason, 'Unable to load registered administrators.'));
+      }
+
+      if (invitesResult.status === 'fulfilled') {
+        setInvites(invitesResult.value);
+      } else {
+        errs.push(extractErrorMessage(invitesResult.reason, 'Unable to load administrator invitations.'));
+      }
+
+      if (errs.length > 0) {
+        setError(errs.join(' '));
+      }
     } catch (err) {
       setError(extractErrorMessage(err, 'Unable to load administrators.'));
     } finally {
@@ -65,6 +121,50 @@ export function AdminUsersManager({
   useEffect(() => {
     void load();
   }, [load]);
+
+  const rows = useMemo<AdminDirectoryRow[]>(() => {
+    const nowMs = Date.now();
+    const adminEmails = new Set<string>();
+    const combined: AdminDirectoryRow[] = [];
+
+    for (const admin of admins) {
+      const normalizedEmail = (admin.email || '').trim().toLowerCase();
+      if (normalizedEmail) adminEmails.add(normalizedEmail);
+      combined.push({
+        kind: 'admin',
+        key: `admin:${admin.uid}`,
+        displayName: admin.displayName,
+        email: admin.email,
+        role: admin.role,
+        status: admin.active ? 'Active' : 'Deactivated',
+        updatedAtMs: admin.updatedAtMs || admin.createdAtMs || 0,
+        admin,
+      });
+    }
+
+    const seenInviteEmails = new Set<string>();
+    for (const invite of invites) {
+      const normalizedEmail = (invite.email || '').trim().toLowerCase();
+      if (!normalizedEmail) continue;
+      /* Once the invited user accepts and exists in admins, show only their admin record */
+      if (adminEmails.has(normalizedEmail) || seenInviteEmails.has(normalizedEmail)) continue;
+      seenInviteEmails.add(normalizedEmail);
+
+      combined.push({
+        kind: 'invite',
+        key: `invite:${normalizedEmail}`,
+        displayName: invite.displayName || normalizedEmail,
+        email: normalizedEmail,
+        role: invite.role,
+        status: resolveInviteStatus(invite, nowMs),
+        updatedAtMs: invite.updatedAtMs || invite.createdAtMs || 0,
+        expiresAtMs: invite.expiresAtMs,
+        invite,
+      });
+    }
+
+    return combined.sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  }, [admins, invites]);
 
   if (!isSuperAdmin) {
     return (
@@ -101,6 +201,10 @@ export function AdminUsersManager({
 
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
+        email?: string;
+        displayName?: string;
+        role?: AdminRole;
+        expiresAtMs?: number;
         emailDelivered?: boolean;
         message?: string;
       } | null;
@@ -114,6 +218,24 @@ export function AdminUsersManager({
         return;
       }
 
+      const savedEmail = (data.email || cleanEmail).trim().toLowerCase();
+      const nowMs = Date.now();
+      setInvites((prev) => [
+        {
+          email: savedEmail,
+          displayName: data.displayName || cleanName,
+          role: data.role || inviteRole,
+          active: true,
+          invitedBy: actor.email,
+          status: 'pending',
+          expiresAtMs: data.expiresAtMs,
+          emailDelivered: true,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+        },
+        ...prev.filter((item) => item.email.trim().toLowerCase() !== savedEmail),
+      ]);
+
       pushToast(
         data.message || `Invitation email sent to ${cleanEmail} as ${inviteRole}.`,
         'success'
@@ -123,6 +245,7 @@ export function AdminUsersManager({
       setInviteName('');
       setInviteRole('editor');
       setInviteError(null);
+      await load();
     } catch (err) {
       const msg = extractErrorMessage(err, 'Unable to send administrator invitation.');
       setInviteError(msg);
@@ -210,7 +333,7 @@ export function AdminUsersManager({
 
       {loading ? (
         <AdminLoadingRows rows={4} />
-      ) : admins.length === 0 ? (
+      ) : rows.length === 0 ? (
         <AdminEmptyState
           title="No admin records found"
           description="Invite a verified team member to grant CMS access."
@@ -228,38 +351,50 @@ export function AdminUsersManager({
               </tr>
             </thead>
             <tbody className={`divide-y ${t.divider}`}>
-              {admins.map((admin) => (
-                <tr key={admin.uid} className={t.hoverBg}>
+              {rows.map((row) => (
+                <tr key={row.key} className={t.hoverBg}>
                   <td className="py-3 px-5">
-                    <p className={`font-medium ${t.text}`}>{admin.displayName}</p>
-                    <p className={`text-xs ${t.textSubtle}`}>{admin.email}</p>
+                    <p className={`font-medium ${t.text}`}>{row.displayName}</p>
+                    <p className={`text-xs ${t.textSubtle}`}>{row.email}</p>
                   </td>
-                  <td className={`py-3 px-4 text-xs font-mono ${t.textMuted}`}>{admin.role}</td>
+                  <td className={`py-3 px-4 text-xs font-mono ${t.textMuted}`}>{row.role}</td>
                   <td className="py-3 px-4">
-                    <StatusLabel status={admin.active ? 'active' : 'inactive'} />
+                    <StatusLabel status={row.status} />
                   </td>
                   <td className={`py-3 px-4 text-xs tabular-nums ${t.textSubtle}`}>
-                    {formatAdminDate(admin.updatedAtMs)}
+                    {formatAdminDate(row.updatedAtMs)}
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
-                    <div className="inline-flex items-center gap-1.5">
-                      <AdminButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => syncServerClaims(admin.uid)}
-                        disabled={syncingUid === admin.uid}
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        {syncingUid === admin.uid ? 'Syncing…' : 'Sync Claims'}
-                      </AdminButton>
-                      <AdminButton
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => setEditing(structuredClone(admin))}
-                      >
-                        Manage
-                      </AdminButton>
-                    </div>
+                    {row.kind === 'admin' ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <AdminButton
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => syncServerClaims(row.admin.uid)}
+                          disabled={syncingUid === row.admin.uid}
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          {syncingUid === row.admin.uid ? 'Syncing…' : 'Sync Claims'}
+                        </AdminButton>
+                        <AdminButton
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => setEditing(structuredClone(row.admin))}
+                        >
+                          Manage
+                        </AdminButton>
+                      </div>
+                    ) : (
+                      <span className={`text-xs ${t.textSubtle}`}>
+                        {row.status === 'Pending Invitation'
+                          ? row.expiresAtMs
+                            ? `Expires ${formatAdminDate(row.expiresAtMs)}`
+                            : 'Awaiting acceptance'
+                          : row.status === 'Expired'
+                            ? 'Invitation expired'
+                            : 'Inactive invite'}
+                      </span>
+                    )}
                   </td>
                 </tr>
               ))}

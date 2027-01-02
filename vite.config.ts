@@ -31,9 +31,72 @@ export default defineConfig(({mode}) => {
     databaseId: readEnv('FIREBASE_DATABASE_ID') || '(default)',
   };
 
+  const PUBLIC_MEDIA_EXT_MIME: Record<string, { mime: string; resourceType: 'image' | 'video' }> = {
+    '.jpg': { mime: 'image/jpeg', resourceType: 'image' },
+    '.jpeg': { mime: 'image/jpeg', resourceType: 'image' },
+    '.png': { mime: 'image/png', resourceType: 'image' },
+    '.webp': { mime: 'image/webp', resourceType: 'image' },
+    '.avif': { mime: 'image/avif', resourceType: 'image' },
+    '.gif': { mime: 'image/gif', resourceType: 'image' },
+    '.svg': { mime: 'image/svg+xml', resourceType: 'image' },
+    '.mp4': { mime: 'video/mp4', resourceType: 'video' },
+    '.webm': { mime: 'video/webm', resourceType: 'video' },
+  };
+
+  const scanPublicMediaAssets = () => {
+    const publicDir = path.resolve(rootDir, 'public');
+    const results: Array<{
+      name: string;
+      url: string;
+      folder: string;
+      contentType: string;
+      resourceType: 'image' | 'video';
+      sizeBytes: number;
+      format: string;
+    }> = [];
+    const allowedRoots = ['assets/brandyatra', 'brand', 'images'];
+
+    const walk = (absDir: string) => {
+      if (!fs.existsSync(absDir)) return;
+      for (const entry of fs.readdirSync(absDir, { withFileTypes: true })) {
+        const full = path.join(absDir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name === 'aistudio') continue;
+          walk(full);
+          continue;
+        }
+        if (entry.name.startsWith('.')) continue;
+        const ext = path.extname(entry.name).toLowerCase();
+        const spec = PUBLIC_MEDIA_EXT_MIME[ext];
+        if (!spec) continue;
+        const rel = path.relative(publicDir, full).replace(/\\/g, '/');
+        const encodedUrl = `/${rel.split('/').map((seg) => encodeURIComponent(seg)).join('/')}`;
+        const folder = `public/${path.posix.dirname(rel)}`;
+        const stats = fs.statSync(full);
+        results.push({
+          name: entry.name,
+          url: encodedUrl,
+          folder,
+          contentType: spec.mime,
+          resourceType: spec.resourceType,
+          sizeBytes: stats.size,
+          format: ext.slice(1),
+        });
+      }
+    };
+
+    for (const sub of allowedRoots) {
+      walk(path.join(publicDir, sub));
+    }
+    return results.sort((a, b) => a.url.localeCompare(b.url));
+  };
+
+  const publicMediaAssets = scanPublicMediaAssets();
+
   return {
     define: {
       __FIREBASE_CLIENT_CONFIG__: JSON.stringify(firebaseClientConfig),
+      __PUBLIC_MEDIA_ASSETS__: JSON.stringify(publicMediaAssets),
     },
     plugins: [
       react(),

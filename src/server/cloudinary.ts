@@ -853,9 +853,6 @@ export async function handleMediaSignedUrlRequest(
   /* Return a short-lived signed download URL generated via Cloudinary secret (never exposing secret itself) */
   const signedUrl = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/${resourceType}/download?${queryParams.toString()}`;
 
-  /* Ensure helper symbol is retained cleanly without unused warnings */
-  void buildBasicAuthHeader;
-
   return {
     statusCode: 200,
     payload: {
@@ -866,6 +863,202 @@ export async function handleMediaSignedUrlRequest(
       publicId: publicIdResult.publicId,
       resourceType,
       uploadType,
+    },
+  };
+}
+
+export interface ListedCloudinaryResource {
+  publicId: string;
+  secureUrl: string;
+  resourceType: 'image' | 'video' | 'raw';
+  uploadType: CloudinaryUploadType;
+  folder: string;
+  format: string;
+  bytes: number;
+  width?: number;
+  height?: number;
+  createdAtMs: number;
+  contentType: string;
+  filename: string;
+}
+
+const FORMAT_TO_MIME: Record<string, string> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  gif: 'image/gif',
+  svg: 'image/svg+xml',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  pdf: 'application/pdf',
+};
+
+function inferMimeFromResource(resourceType: 'image' | 'video' | 'raw', format: string): string {
+  const f = format.toLowerCase();
+  if (FORMAT_TO_MIME[f]) return FORMAT_TO_MIME[f];
+  if (resourceType === 'video') return 'video/mp4';
+  if (resourceType === 'raw') return 'application/octet-stream';
+  return 'image/jpeg';
+}
+
+function inferFolderAndFilename(publicId: string, format: string, assetFolder?: string): {
+  folder: string;
+  filename: string;
+} {
+  const slashIdx = publicId.lastIndexOf('/');
+  const derivedFolder = slashIdx > 0 ? publicId.slice(0, slashIdx) : 'cloudinary';
+  const baseName = slashIdx >= 0 ? publicId.slice(slashIdx + 1) : publicId;
+  const folder = (assetFolder && assetFolder.trim()) || derivedFolder;
+  const ext = format.trim().toLowerCase();
+  const hasExt = ext && baseName.toLowerCase().endsWith(`.${ext}`);
+  const filename = ext && !hasExt ? `${baseName}.${ext}` : baseName;
+  return { folder, filename: filename.slice(0, 160) };
+}
+
+export async function handleMediaListRequest(
+  authHeader: string | string[] | undefined
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const authResult = await requireVerifiedAdmin(authHeader, {
+    route: '/api/media/list',
+  });
+  if (!authResult.ok) {
+    return { statusCode: authResult.statusCode, payload: authResult.payload };
+  }
+
+  const cfg = inspectCloudinaryConfig();
+  if (!cfg.configured) {
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        configured: false,
+        missingVars: cfg.missingVars,
+        resources: [],
+      },
+    };
+  }
+
+  const targets: Array<{ resourceType: 'image' | 'video' | 'raw'; uploadType: CloudinaryUploadType }> = [
+    { resourceType: 'image', uploadType: 'upload' },
+    { resourceType: 'image', uploadType: 'authenticated' },
+    { resourceType: 'video', uploadType: 'upload' },
+    { resourceType: 'raw', uploadType: 'upload' },
+  ];
+
+  const authBasic = buildBasicAuthHeader(cfg.apiKey, cfg.apiSecret);
+  const resources: ListedCloudinaryResource[] = [];
+  const warnings: string[] = [];
+
+  for (const target of targets) {
+    let nextCursor: string | undefined;
+    for (let page = 0; page < 3; page += 1) {
+      const qs = new URLSearchParams({ max_results: '100' });
+      if (nextCursor) qs.set('next_cursor', nextCursor);
+
+      const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cfg.cloudName)}/resources/${target.resourceType}/${target.uploadType}?${qs.toString()}`;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 8_000);
+      try {
+        const res = await fetch(endpoint, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Authorization: authBasic,
+            Accept: 'application/json',
+          },
+        });
+        if (!res.ok) {
+          /* Non-fatal: e.g. authenticated/video/raw resource types may be empty or restricted */
+          if (res.status !== 404) {
+            warnings.push(`${target.resourceType}/${target.uploadType}: HTTP ${res.status}`);
+          }
+          break;
+        }
+        const data = (await res.json().catch(() => null)) as {
+          resources?: Array<{
+            public_id?: string;
+            secure_url?: string;
+            url?: string;
+            resource_type?: string;
+            type?: string;
+            format?: string;
+            bytes?: number;
+            width?: number;
+            height?: number;
+            created_at?: string;
+            asset_folder?: string;
+            folder?: string;
+          }>;
+          next_cursor?: string;
+        } | null;
+
+        const batch = Array.isArray(data?.resources) ? data.resources : [];
+        for (const r of batch) {
+          const publicId = typeof r.public_id === 'string' ? r.public_id.trim() : '';
+          const rawUrl =
+            typeof r.secure_url === 'string' && r.secure_url.trim()
+              ? r.secure_url.trim()
+              : typeof r.url === 'string'
+                ? r.url.trim().replace(/^http:\/\//i, 'https://')
+                : '';
+          if (!publicId || !rawUrl) continue;
+
+          const format = typeof r.format === 'string' ? r.format.trim().toLowerCase() : '';
+          const { folder, filename } = inferFolderAndFilename(
+            publicId,
+            format,
+            r.asset_folder || r.folder
+          );
+          const createdAtMs = r.created_at ? Date.parse(r.created_at) : 0;
+
+          resources.push({
+            publicId,
+            secureUrl: rawUrl,
+            resourceType: target.resourceType,
+            uploadType: target.uploadType,
+            folder,
+            format,
+            bytes: typeof r.bytes === 'number' && Number.isFinite(r.bytes) ? r.bytes : 0,
+            width: typeof r.width === 'number' && r.width > 0 ? r.width : undefined,
+            height: typeof r.height === 'number' && r.height > 0 ? r.height : undefined,
+            createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : 0,
+            contentType: inferMimeFromResource(target.resourceType, format),
+            filename,
+          });
+        }
+
+        nextCursor = typeof data?.next_cursor === 'string' && data.next_cursor.trim()
+          ? data.next_cursor.trim()
+          : undefined;
+        if (!nextCursor) break;
+      } catch (err) {
+        logServerAdminDiagnostic({
+          route: '/api/media/list',
+          stage: 'cloudinary_list',
+          code: 'CLOUDINARY_LIST_ERROR',
+          error: err,
+          extra: {
+            resourceType: target.resourceType,
+            uploadType: target.uploadType,
+          },
+        });
+        warnings.push(`${target.resourceType}/${target.uploadType}: request failed`);
+        break;
+      } finally {
+        clearTimeout(timeout);
+      }
+    }
+  }
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      configured: true,
+      resources,
+      ...(warnings.length > 0 ? { warnings } : {}),
     },
   };
 }

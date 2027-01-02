@@ -431,7 +431,13 @@ export function StatusLabel({ status }: { status: string }) {
       </span>
     );
   }
-  if (norm === 'scheduled' || norm === 'contacted' || norm === 'new') {
+  if (
+    norm === 'scheduled' ||
+    norm === 'contacted' ||
+    norm === 'new' ||
+    norm === 'pending invitation' ||
+    norm === 'pending'
+  ) {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#F8C311] whitespace-nowrap">
         <Clock className="w-3.5 h-3.5" />
@@ -439,7 +445,20 @@ export function StatusLabel({ status }: { status: string }) {
       </span>
     );
   }
-  if (norm === 'inactive' || norm === 'archived' || norm === 'closed') {
+  if (norm === 'expired') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#F87171] whitespace-nowrap">
+        <AlertTriangle className="w-3.5 h-3.5" />
+        Expired
+      </span>
+    );
+  }
+  if (
+    norm === 'inactive' ||
+    norm === 'deactivated' ||
+    norm === 'archived' ||
+    norm === 'closed'
+  ) {
     return (
       <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#A3A3A3] whitespace-nowrap">
         <AlertTriangle className="w-3.5 h-3.5" />
