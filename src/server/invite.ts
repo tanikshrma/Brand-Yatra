@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import { createTransport } from 'nodemailer';
 import {
   escapeXmlOrHtml,
   getFirestoreForAdmin,
@@ -13,29 +14,75 @@ import {
 const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const VALID_ROLES = new Set(['super_admin', 'editor']);
-const RESEND_TIMEOUT_MS = 12_000;
+const SMTP_TIMEOUT_MS = 12_000;
 
 export type InviteAdminRole = 'super_admin' | 'editor';
 
 interface InviteEmailConfig {
   configured: boolean;
   missingVars: string[];
-  apiKey: string;
+  invalidVars: string[];
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
   fromEmail: string;
 }
 
+function parseBooleanEnv(raw: string): boolean | null {
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'true' || normalized === '1') return true;
+  if (normalized === 'false' || normalized === '0') return false;
+  return null;
+}
+
 export function inspectInviteEmailConfig(): InviteEmailConfig {
-  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const host = (process.env.SMTP_HOST || '').trim();
+  const rawPort = (process.env.SMTP_PORT || '').trim();
+  const rawSecure = (process.env.SMTP_SECURE || '').trim();
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').trim();
   const fromEmail = (process.env.CONTACT_FROM_EMAIL || '').trim();
 
   const missingVars: string[] = [];
-  if (isPlaceholderEnvValue(apiKey)) missingVars.push('RESEND_API_KEY');
+  const invalidVars: string[] = [];
+
+  if (isPlaceholderEnvValue(host)) missingVars.push('SMTP_HOST');
+  if (isPlaceholderEnvValue(rawPort)) missingVars.push('SMTP_PORT');
+  if (isPlaceholderEnvValue(user)) missingVars.push('SMTP_USER');
+  if (isPlaceholderEnvValue(pass)) missingVars.push('SMTP_PASS');
   if (isPlaceholderEnvValue(fromEmail)) missingVars.push('CONTACT_FROM_EMAIL');
 
+  let port = 587;
+  if (!isPlaceholderEnvValue(rawPort)) {
+    const parsedPort = Number(rawPort);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+      invalidVars.push('SMTP_PORT');
+    } else {
+      port = parsedPort;
+    }
+  }
+
+  let secure = port === 465;
+  if (!isPlaceholderEnvValue(rawSecure)) {
+    const parsedSecure = parseBooleanEnv(rawSecure);
+    if (parsedSecure === null) {
+      invalidVars.push('SMTP_SECURE');
+    } else {
+      secure = parsedSecure;
+    }
+  }
+
   return {
-    configured: missingVars.length === 0,
+    configured: missingVars.length === 0 && invalidVars.length === 0,
     missingVars,
-    apiKey,
+    invalidVars,
+    host,
+    port,
+    secure,
+    user,
+    pass,
     fromEmail,
   };
 }
@@ -74,14 +121,86 @@ function normalizeSafeOrigin(rawOrigin: string | undefined): string | null {
   }
 }
 
-function sanitizeProviderError(raw: unknown): string {
-  const text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : '';
+function sanitizeProviderError(raw: unknown, secretToRedact?: string): string {
+  let text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : '';
+  if (secretToRedact && secretToRedact.length >= 4) {
+    text = text.split(secretToRedact).join('[REDACTED_SMTP_PASS]');
+    const compactSecret = secretToRedact.replace(/\s+/g, '');
+    if (compactSecret.length >= 8 && compactSecret !== secretToRedact) {
+      text = text.split(compactSecret).join('[REDACTED_SMTP_PASS]');
+    }
+  }
   return text
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
-    .replace(/re_[A-Za-z0-9_]+/g, '[REDACTED_RESEND_KEY]')
+    .replace(/(smtp_pass|password)\s*[=:]\s*[^\s&"',}]+/gi, '$1=[REDACTED]')
+    .replace(/AUTH\s+(PLAIN|LOGIN)\s+[^\r\n]+/gi, 'AUTH $1 [REDACTED]')
     .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g, '[REDACTED_JWT]')
     .trim()
     .slice(0, 260);
+}
+
+function formatSmtpError(err: unknown, smtpPass: string): { code: string; message: string } {
+  const errObj = err && typeof err === 'object' ? (err as { code?: unknown; responseCode?: unknown; command?: unknown; message?: unknown }) : {};
+  const errCode = typeof errObj.code === 'string' ? errObj.code.toUpperCase() : '';
+  const responseCode = typeof errObj.responseCode === 'number' ? errObj.responseCode : 0;
+  const rawMessage = sanitizeProviderError(err, smtpPass);
+  const lower = rawMessage.toLowerCase();
+
+  if (errCode === 'EAUTH' || responseCode === 535 || responseCode === 534 || lower.includes('invalid login') || lower.includes('username and password not accepted')) {
+    return {
+      code: errCode || `SMTP_${responseCode || 'AUTH'}`,
+      message: 'Gmail SMTP authentication failed. Verify SMTP_USER and ensure SMTP_PASS is a valid 16-character Gmail App Password (not your regular Gmail password).',
+    };
+  }
+  if (errCode === 'ETIMEDOUT' || errCode === 'ESOCKETTIMEDOUT' || lower.includes('timed out')) {
+    return {
+      code: errCode || 'SMTP_TIMEOUT',
+      message: 'Connection to the SMTP server timed out. Verify SMTP_HOST, SMTP_PORT, and SMTP_SECURE settings.',
+    };
+  }
+  if (errCode === 'ECONNECTION' || errCode === 'ECONNREFUSED' || errCode === 'ENOTFOUND' || errCode === 'EDNS' || errCode === 'EHOSTUNREACH') {
+    return {
+      code: errCode,
+      message: `Unable to connect to SMTP server (${errCode}). Verify SMTP_HOST and SMTP_PORT.`,
+    };
+  }
+  if (errCode === 'EENVELOPE' || responseCode === 550 || responseCode === 553 || responseCode === 501) {
+    return {
+      code: errCode || `SMTP_${responseCode}`,
+      message: `SMTP server rejected the sender or recipient address: ${rawMessage || 'Check CONTACT_FROM_EMAIL and recipient email.'}`,
+    };
+  }
+  if (lower.includes('wrong version number') || lower.includes('ssl') || lower.includes('tls') || lower.includes('certificate')) {
+    return {
+      code: errCode || 'SMTP_TLS',
+      message: 'SMTP TLS connection failed. For Gmail on port 587, set SMTP_SECURE=false (or use port 465 with SMTP_SECURE=true).',
+    };
+  }
+  return {
+    code: errCode || 'SMTP_ERROR',
+    message: rawMessage || 'Unable to deliver email via Gmail SMTP.',
+  };
+}
+
+function normalizeSmtpRecipients(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .map((entry) => {
+      if (typeof entry === 'string') return entry.trim().toLowerCase();
+      if (entry && typeof entry === 'object' && 'address' in entry && typeof (entry as { address: unknown }).address === 'string') {
+        return (entry as { address: string }).address.trim().toLowerCase();
+      }
+      return '';
+    })
+    .filter(Boolean);
+}
+
+function buildFromAddress(fromEmail: string): string | { name: string; address: string } {
+  const trimmed = fromEmail.trim();
+  if (trimmed.includes('<') && trimmed.includes('>')) {
+    return trimmed;
+  }
+  return { name: 'Brand Yatra Studio', address: trimmed };
 }
 
 function formatRoleLabel(role: InviteAdminRole): string {
@@ -302,12 +421,20 @@ export async function handleAdminInviteRequest(
 
   const emailConfig = inspectInviteEmailConfig();
   if (!emailConfig.configured) {
+    const configIssues: string[] = [];
+    if (emailConfig.missingVars.length > 0) {
+      configIssues.push(`missing: ${emailConfig.missingVars.join(', ')}`);
+    }
+    if (emailConfig.invalidVars.length > 0) {
+      configIssues.push(`invalid: ${emailConfig.invalidVars.join(', ')}`);
+    }
     logServerAdminDiagnostic({
       route: '/api/admin/invite',
       stage: 'email_config_check',
       code: 'EMAIL_NOT_CONFIGURED',
       extra: {
-        missingVars: emailConfig.missingVars.join(','),
+        missingVars: emailConfig.missingVars.join(',') || undefined,
+        invalidVars: emailConfig.invalidVars.join(',') || undefined,
         recipientDomain: extractEmailDomain(emailKey),
       },
     });
@@ -317,7 +444,8 @@ export async function handleAdminInviteRequest(
         ok: false,
         code: 'EMAIL_NOT_CONFIGURED',
         missingVars: emailConfig.missingVars,
-        message: `Invitation email cannot be sent because server email configuration is missing: ${emailConfig.missingVars.join(', ')}. Configure them in your environment and redeploy.`,
+        invalidVars: emailConfig.invalidVars,
+        message: `Invitation email cannot be sent because server SMTP configuration is incomplete (${configIssues.join('; ')}). Configure them in your environment and redeploy.`,
       },
     };
   }
@@ -437,43 +565,43 @@ export async function handleAdminInviteRequest(
     expiresAtIso,
   });
 
-  /* Deliver email FIRST; only persist pending invite & return success after provider confirms */
+  /* Deliver email via Gmail SMTP FIRST; only persist pending invite & return success after SMTP confirms */
   let emailMessageId = '';
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS);
+  const transporter = createTransport({
+    host: emailConfig.host,
+    port: emailConfig.port,
+    secure: emailConfig.secure,
+    requireTLS: !emailConfig.secure && emailConfig.port === 587,
+    auth: {
+      user: emailConfig.user,
+      pass: emailConfig.pass,
+    },
+    connectionTimeout: SMTP_TIMEOUT_MS,
+    greetingTimeout: SMTP_TIMEOUT_MS,
+    socketTimeout: SMTP_TIMEOUT_MS,
+    tls: {
+      minVersion: 'TLSv1.2',
+    },
+  });
+
   try {
-    const providerResponse = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
-        Authorization: `Bearer ${emailConfig.apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: emailConfig.fromEmail,
-        to: [emailKey],
-        reply_to: caller.email,
-        subject: emailContent.subject,
-        text: emailContent.text,
-        html: emailContent.html,
-      }),
+    const info = await transporter.sendMail({
+      from: buildFromAddress(emailConfig.fromEmail),
+      to: emailKey,
+      replyTo: caller.email,
+      subject: emailContent.subject,
+      text: emailContent.text,
+      html: emailContent.html,
     });
 
-    const providerPayload = (await providerResponse.json().catch(() => null)) as {
-      id?: string;
-      message?: string;
-      error?: string | { message?: string };
-      name?: string;
-    } | null;
+    const accepted = normalizeSmtpRecipients(info.accepted);
+    const rejected = normalizeSmtpRecipients(info.rejected);
+    const rawMessageId = typeof info.messageId === 'string' ? info.messageId.trim() : '';
 
-    if (!providerResponse.ok || !providerPayload?.id) {
-      const providerErrRaw =
-        providerPayload?.message ||
-        (typeof providerPayload?.error === 'string'
-          ? providerPayload.error
-          : providerPayload?.error?.message) ||
-        `Email provider responded with HTTP ${providerResponse.status}.`;
-      const providerErr = sanitizeProviderError(providerErrRaw);
+    if (!rawMessageId || !accepted.includes(emailKey) || rejected.includes(emailKey)) {
+      const detail = rejected.includes(emailKey)
+        ? `SMTP server rejected recipient ${emailKey}.`
+        : 'SMTP server did not confirm acceptance of the invitation email.';
       logServerAdminDiagnostic({
         route: '/api/admin/invite',
         stage: 'send_invite_email',
@@ -481,9 +609,12 @@ export async function handleAdminInviteRequest(
         meta: init.meta,
         extra: {
           recipientDomain: extractEmailDomain(emailKey),
-          providerStatus: providerResponse.status,
-          providerErrorName: providerPayload?.name || undefined,
-          detail: providerErr,
+          acceptedCount: accepted.length,
+          rejectedCount: rejected.length,
+          hasMessageId: Boolean(rawMessageId),
+          smtpHost: emailConfig.host,
+          smtpPort: emailConfig.port,
+          smtpSecure: emailConfig.secure,
           role,
         },
       });
@@ -492,27 +623,25 @@ export async function handleAdminInviteRequest(
         payload: {
           ok: false,
           code: 'INVITE_EMAIL_FAILED',
-          providerStatus: providerResponse.status,
-          message: `Failed to deliver invitation email: ${providerErr}`,
+          message: `Failed to deliver invitation email: ${detail}`,
         },
       };
     }
 
-    emailMessageId = providerPayload.id;
+    emailMessageId = rawMessageId;
   } catch (err) {
-    const errDetail = sanitizeProviderError(
-      err instanceof Error && err.name === 'AbortError'
-        ? 'Email provider request timed out.'
-        : err
-    );
+    const formatted = formatSmtpError(err, emailConfig.pass);
     logServerAdminDiagnostic({
       route: '/api/admin/invite',
       stage: 'send_invite_email',
       code: 'INVITE_EMAIL_FAILED',
-      error: err,
-      meta: init.meta,
       extra: {
         recipientDomain: extractEmailDomain(emailKey),
+        smtpErrorCode: formatted.code,
+        smtpHost: emailConfig.host,
+        smtpPort: emailConfig.port,
+        smtpSecure: emailConfig.secure,
+        detail: formatted.message,
         role,
       },
     });
@@ -521,11 +650,12 @@ export async function handleAdminInviteRequest(
       payload: {
         ok: false,
         code: 'INVITE_EMAIL_FAILED',
-        message: `Failed to deliver invitation email: ${errDetail || 'Unable to reach email provider.'}`,
+        smtpCode: formatted.code,
+        message: `Failed to deliver invitation email: ${formatted.message}`,
       },
     };
   } finally {
-    clearTimeout(timeout);
+    transporter.close();
   }
 
   /* Email delivery confirmed — now persist hashed invitation and audit log */
