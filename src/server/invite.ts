@@ -1,0 +1,954 @@
+import crypto from 'node:crypto';
+import { getAuth } from 'firebase-admin/auth';
+import { FieldValue, Timestamp } from 'firebase-admin/firestore';
+import {
+  escapeXmlOrHtml,
+  getFirestoreForAdmin,
+  isPlaceholderEnvValue,
+  logServerAdminDiagnostic,
+  requireVerifiedAdmin,
+  resolveAdminApp,
+} from './shared.ts';
+
+const INVITE_TTL_MS = 72 * 60 * 60 * 1000; // 72 hours
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const VALID_ROLES = new Set(['super_admin', 'editor']);
+const RESEND_TIMEOUT_MS = 12_000;
+
+export type InviteAdminRole = 'super_admin' | 'editor';
+
+interface InviteEmailConfig {
+  configured: boolean;
+  missingVars: string[];
+  apiKey: string;
+  fromEmail: string;
+}
+
+export function inspectInviteEmailConfig(): InviteEmailConfig {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const fromEmail = (process.env.CONTACT_FROM_EMAIL || '').trim();
+
+  const missingVars: string[] = [];
+  if (isPlaceholderEnvValue(apiKey)) missingVars.push('RESEND_API_KEY');
+  if (isPlaceholderEnvValue(fromEmail)) missingVars.push('CONTACT_FROM_EMAIL');
+
+  return {
+    configured: missingVars.length === 0,
+    missingVars,
+    apiKey,
+    fromEmail,
+  };
+}
+
+function hashInviteToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken, 'utf8').digest('hex');
+}
+
+function timingSafeHexEqual(aHex: string, bHex: string): boolean {
+  if (!/^[a-f0-9]{64}$/i.test(aHex) || !/^[a-f0-9]{64}$/i.test(bHex)) {
+    return false;
+  }
+  const bufA = Buffer.from(aHex, 'hex');
+  const bufB = Buffer.from(bHex, 'hex');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function extractEmailDomain(email: string): string {
+  const idx = email.lastIndexOf('@');
+  return idx >= 0 ? email.slice(idx + 1).toLowerCase() : 'unknown';
+}
+
+function normalizeSafeOrigin(rawOrigin: string | undefined): string | null {
+  if (!rawOrigin) return null;
+  const trimmed = rawOrigin.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return null;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeProviderError(raw: unknown): string {
+  const text = typeof raw === 'string' ? raw : raw instanceof Error ? raw.message : '';
+  return text
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [REDACTED]')
+    .replace(/re_[A-Za-z0-9_]+/g, '[REDACTED_RESEND_KEY]')
+    .replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]*/g, '[REDACTED_JWT]')
+    .trim()
+    .slice(0, 260);
+}
+
+function formatRoleLabel(role: InviteAdminRole): string {
+  return role === 'super_admin' ? 'Super Admin' : 'Editor';
+}
+
+function formatRoleDescription(role: InviteAdminRole): string {
+  return role === 'super_admin'
+    ? 'Full access to website content, media, enquiries, permanent deletions, and administrator role management.'
+    : 'Create, edit, save drafts, and publish website content, media, and enquiries.';
+}
+
+function buildInviteEmailContent(params: {
+  displayName: string;
+  invitedEmail: string;
+  invitedByEmail: string;
+  role: InviteAdminRole;
+  inviteUrl: string;
+  expiresAtIso: string;
+}): { subject: string; text: string; html: string } {
+  const roleLabel = formatRoleLabel(params.role);
+  const roleDesc = formatRoleDescription(params.role);
+  const expiryDisplay = new Date(params.expiresAtIso).toUTCString();
+  const safeName = escapeXmlOrHtml(params.displayName);
+  const safeInviter = escapeXmlOrHtml(params.invitedByEmail);
+  const safeRole = escapeXmlOrHtml(roleLabel);
+  const safeRoleDesc = escapeXmlOrHtml(roleDesc);
+  const safeUrl = escapeXmlOrHtml(params.inviteUrl);
+  const safeExpiry = escapeXmlOrHtml(expiryDisplay);
+  const safeEmail = escapeXmlOrHtml(params.invitedEmail);
+
+  const subject = `You're invited to Brand Yatra Studio Admin Console (${roleLabel})`;
+
+  const text = [
+    `Brand Yatra Studio — Administrator Invitation`,
+    ``,
+    `Hi ${params.displayName},`,
+    ``,
+    `${params.invitedByEmail} has invited you to join the Brand Yatra Studio Admin Console as ${roleLabel}.`,
+    ``,
+    `Assigned Role: ${roleLabel}`,
+    `${roleDesc}`,
+    ``,
+    `To accept this invitation, sign in with ${params.invitedEmail} using the link below:`,
+    params.inviteUrl,
+    ``,
+    `This secure invitation expires on ${expiryDisplay} (72 hours from now).`,
+    `For your security, only a verified Google or Firebase account matching ${params.invitedEmail} can accept it.`,
+    ``,
+    `If you weren't expecting this invitation, you can safely ignore this email.`,
+    ``,
+    `— Brand Yatra Studio`,
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>${escapeXmlOrHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#0D0D0D;color:#F5F5F5;font-family:Inter,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#0D0D0D;padding:40px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background-color:#141414;border:1px solid #262626;">
+            <tr>
+              <td style="padding:32px 32px 24px;border-bottom:1px solid #242424;">
+                <p style="margin:0;font-size:11px;font-weight:600;letter-spacing:0.18em;text-transform:uppercase;color:#F8C311;">
+                  Brand Yatra Studio
+                </p>
+                <h1 style="margin:10px 0 0;font-size:26px;font-weight:700;letter-spacing:0.02em;color:#FFFFFF;line-height:1.2;">
+                  Admin Console Invitation
+                </h1>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:28px 32px;">
+                <p style="margin:0 0 16px;font-size:15px;line-height:1.6;color:#E5E5E5;">
+                  Hi <strong style="color:#FFFFFF;">${safeName}</strong>,
+                </p>
+                <p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:#CFCFCF;">
+                  <strong style="color:#FFFFFF;">${safeInviter}</strong> has invited you to manage website content, media, and enquiries in the <strong style="color:#FFFFFF;">Brand Yatra Studio Admin Console</strong>.
+                </p>
+
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#1A1A1A;border:1px solid #2A2A2A;margin:0 0 28px;">
+                  <tr>
+                    <td style="padding:18px 20px;">
+                      <p style="margin:0 0 4px;font-size:11px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#A3A3A3;">
+                        Assigned Role
+                      </p>
+                      <p style="margin:0 0 8px;font-size:17px;font-weight:700;color:#F8C311;">
+                        ${safeRole}
+                      </p>
+                      <p style="margin:0;font-size:13px;line-height:1.55;color:#B8B8B8;">
+                        ${safeRoleDesc}
+                      </p>
+                    </td>
+                  </tr>
+                </table>
+
+                <table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 24px;">
+                  <tr>
+                    <td style="background-color:#F8C311;">
+                      <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:14px 28px;font-size:14px;font-weight:700;color:#0D0D0D;text-decoration:none;letter-spacing:0.02em;">
+                        Accept Invitation
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+
+                <p style="margin:0 0 8px;font-size:12px;line-height:1.55;color:#A3A3A3;">
+                  Or copy and open this secure link in your browser:
+                </p>
+                <p style="margin:0 0 24px;font-size:12px;line-height:1.5;color:#F8C311;word-break:break-all;">
+                  <a href="${safeUrl}" style="color:#F8C311;text-decoration:underline;">${safeUrl}</a>
+                </p>
+
+                <p style="margin:0;font-size:12px;line-height:1.6;color:#8C8C8C;border-top:1px solid #242424;padding-top:18px;">
+                  Sign in using your verified email address (<strong style="color:#CFCFCF;">${safeEmail}</strong>). This invitation expires on <strong style="color:#CFCFCF;">${safeExpiry}</strong>. If you were not expecting this email, you can safely ignore it.
+                </p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:18px 32px;background-color:#101010;border-top:1px solid #222222;text-align:center;">
+                <p style="margin:0;font-size:11px;color:#737373;letter-spacing:0.04em;">
+                  Brand Yatra Studio · Authorized Administrator Access
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  return { subject, text, html };
+}
+
+function getInviteExpiryMs(data: Record<string, unknown> | undefined): number {
+  if (!data) return 0;
+  if (typeof data.expiresAtMs === 'number' && Number.isFinite(data.expiresAtMs)) {
+    return data.expiresAtMs;
+  }
+  const ts = data.expiresAt as { toMillis?: () => number } | undefined;
+  if (ts && typeof ts.toMillis === 'function') {
+    return ts.toMillis();
+  }
+  return 0;
+}
+
+export async function handleAdminInviteRequest(
+  authHeader: string | string[] | undefined,
+  rawBody: unknown,
+  requestOrigin?: string
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const caller = await requireVerifiedAdmin(authHeader, {
+    requiredRole: 'super_admin',
+    route: '/api/admin/invite',
+  });
+  if (!caller.ok) {
+    return { statusCode: caller.statusCode, payload: caller.payload };
+  }
+
+  const bodyObj =
+    rawBody && typeof rawBody === 'object'
+      ? (rawBody as Record<string, unknown>)
+      : {};
+  const displayName =
+    typeof bodyObj.displayName === 'string' ? bodyObj.displayName.trim() : '';
+  const emailKey =
+    typeof bodyObj.email === 'string' ? bodyObj.email.trim().toLowerCase() : '';
+  const rawRole = typeof bodyObj.role === 'string' ? bodyObj.role.trim() : 'editor';
+
+  if (displayName.length < 1 || displayName.length > 120) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_DISPLAY_NAME',
+        message: 'Display name is required and must be between 1 and 120 characters.',
+      },
+    };
+  }
+  if (!emailKey || emailKey.length < 5 || emailKey.length > 180 || !EMAIL_REGEX.test(emailKey)) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_EMAIL',
+        message: 'Please enter a valid email address.',
+      },
+    };
+  }
+  if (!VALID_ROLES.has(rawRole)) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_ROLE',
+        message: 'Role must be "editor" or "super_admin".',
+      },
+    };
+  }
+  const role = rawRole as InviteAdminRole;
+
+  if (emailKey === caller.email.toLowerCase()) {
+    return {
+      statusCode: 409,
+      payload: {
+        ok: false,
+        code: 'ADMIN_ALREADY_EXISTS',
+        message: 'You are already an active administrator.',
+      },
+    };
+  }
+
+  const emailConfig = inspectInviteEmailConfig();
+  if (!emailConfig.configured) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite',
+      stage: 'email_config_check',
+      code: 'EMAIL_NOT_CONFIGURED',
+      extra: {
+        missingVars: emailConfig.missingVars.join(','),
+        recipientDomain: extractEmailDomain(emailKey),
+      },
+    });
+    return {
+      statusCode: 503,
+      payload: {
+        ok: false,
+        code: 'EMAIL_NOT_CONFIGURED',
+        missingVars: emailConfig.missingVars,
+        message: `Invitation email cannot be sent because server email configuration is missing: ${emailConfig.missingVars.join(', ')}. Configure them in your environment and redeploy.`,
+      },
+    };
+  }
+
+  const safeOrigin = normalizeSafeOrigin(requestOrigin);
+  if (!safeOrigin) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite',
+      stage: 'origin_check',
+      code: 'APP_URL_INVALID',
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'APP_URL_INVALID',
+        message: 'Unable to determine a valid application URL for the invitation link. Set APP_URL in your server environment variables.',
+      },
+    };
+  }
+
+  const init = resolveAdminApp('/api/admin/invite');
+  if (!init.ok) {
+    return {
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        message: init.message,
+      },
+    };
+  }
+
+  const firestore = getFirestoreForAdmin(init.app, init.meta.databaseId);
+  const nowMs = Date.now();
+  const expiresAtMs = nowMs + INVITE_TTL_MS;
+  const expiresAtIso = new Date(expiresAtMs).toISOString();
+
+  /* Prevent duplicate active admins or duplicate active pending invites */
+  try {
+    const existingAdmins = await firestore
+      .collection('admins')
+      .where('email', '==', emailKey)
+      .limit(5)
+      .get();
+    const activeAdmin = existingAdmins.docs.find((d) => d.data()?.active === true);
+    if (activeAdmin) {
+      return {
+        statusCode: 409,
+        payload: {
+          ok: false,
+          code: 'ADMIN_ALREADY_EXISTS',
+          message: `${emailKey} already has an active administrator account (${String(activeAdmin.data()?.role || 'admin')}). Manage their role in the table instead.`,
+        },
+      };
+    }
+
+    const existingInviteSnap = await firestore.doc(`adminInvites/${emailKey}`).get();
+    if (existingInviteSnap.exists) {
+      const existingData = existingInviteSnap.data();
+      const status = typeof existingData?.status === 'string' ? existingData.status : '';
+      const existingExpiry = getInviteExpiryMs(existingData);
+
+      if (status === 'accepted') {
+        return {
+          statusCode: 409,
+          payload: {
+            ok: false,
+            code: 'INVITE_ALREADY_ACCEPTED',
+            message: `The invitation for ${emailKey} has already been accepted.`,
+          },
+        };
+      }
+
+      if (existingData?.active === true && status === 'pending' && existingExpiry > nowMs) {
+        return {
+          statusCode: 409,
+          payload: {
+            ok: false,
+            code: 'INVITE_ALREADY_PENDING',
+            expiresAtMs: existingExpiry,
+            message: `A pending invitation was already sent to ${emailKey} and expires on ${new Date(existingExpiry).toUTCString()}. Wait until it expires or revoke it before resending.`,
+          },
+        };
+      }
+    }
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite',
+      stage: 'duplicate_check',
+      code: 'INVITE_CHECK_FAILED',
+      error: err,
+      meta: init.meta,
+      extra: { recipientDomain: extractEmailDomain(emailKey) },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_CHECK_FAILED',
+        message: 'Could not verify existing administrator invitations. Please check server logs and try again.',
+      },
+    };
+  }
+
+  /* Generate cryptographically secure single-use invite token; only SHA-256 hash is persisted */
+  const rawToken = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashInviteToken(rawToken);
+  const inviteUrl = `${safeOrigin}/admin?invite=${encodeURIComponent(rawToken)}&email=${encodeURIComponent(emailKey)}`;
+
+  const emailContent = buildInviteEmailContent({
+    displayName,
+    invitedEmail: emailKey,
+    invitedByEmail: caller.email,
+    role,
+    inviteUrl,
+    expiresAtIso,
+  });
+
+  /* Deliver email FIRST; only persist pending invite & return success after provider confirms */
+  let emailMessageId = '';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS);
+  try {
+    const providerResponse = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        Authorization: `Bearer ${emailConfig.apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: emailConfig.fromEmail,
+        to: [emailKey],
+        reply_to: caller.email,
+        subject: emailContent.subject,
+        text: emailContent.text,
+        html: emailContent.html,
+      }),
+    });
+
+    const providerPayload = (await providerResponse.json().catch(() => null)) as {
+      id?: string;
+      message?: string;
+      error?: string | { message?: string };
+      name?: string;
+    } | null;
+
+    if (!providerResponse.ok || !providerPayload?.id) {
+      const providerErrRaw =
+        providerPayload?.message ||
+        (typeof providerPayload?.error === 'string'
+          ? providerPayload.error
+          : providerPayload?.error?.message) ||
+        `Email provider responded with HTTP ${providerResponse.status}.`;
+      const providerErr = sanitizeProviderError(providerErrRaw);
+      logServerAdminDiagnostic({
+        route: '/api/admin/invite',
+        stage: 'send_invite_email',
+        code: 'INVITE_EMAIL_FAILED',
+        meta: init.meta,
+        extra: {
+          recipientDomain: extractEmailDomain(emailKey),
+          providerStatus: providerResponse.status,
+          providerErrorName: providerPayload?.name || undefined,
+          detail: providerErr,
+          role,
+        },
+      });
+      return {
+        statusCode: 502,
+        payload: {
+          ok: false,
+          code: 'INVITE_EMAIL_FAILED',
+          providerStatus: providerResponse.status,
+          message: `Failed to deliver invitation email: ${providerErr}`,
+        },
+      };
+    }
+
+    emailMessageId = providerPayload.id;
+  } catch (err) {
+    const errDetail = sanitizeProviderError(
+      err instanceof Error && err.name === 'AbortError'
+        ? 'Email provider request timed out.'
+        : err
+    );
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite',
+      stage: 'send_invite_email',
+      code: 'INVITE_EMAIL_FAILED',
+      error: err,
+      meta: init.meta,
+      extra: {
+        recipientDomain: extractEmailDomain(emailKey),
+        role,
+      },
+    });
+    return {
+      statusCode: 502,
+      payload: {
+        ok: false,
+        code: 'INVITE_EMAIL_FAILED',
+        message: `Failed to deliver invitation email: ${errDetail || 'Unable to reach email provider.'}`,
+      },
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  /* Email delivery confirmed — now persist hashed invitation and audit log */
+  try {
+    const inviteRef = firestore.doc(`adminInvites/${emailKey}`);
+    const existingSnap = await inviteRef.get();
+    const baseData = {
+      email: emailKey,
+      displayName,
+      role,
+      active: true,
+      invitedBy: caller.email,
+      status: 'pending',
+      tokenHash,
+      expiresAtMs,
+      expiresAt: Timestamp.fromMillis(expiresAtMs),
+      emailMessageId,
+      emailDelivered: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+
+    if (existingSnap.exists) {
+      await inviteRef.set(
+        {
+          ...baseData,
+          createdAt: existingSnap.data()?.createdAt || FieldValue.serverTimestamp(),
+        },
+        { merge: false }
+      );
+    } else {
+      await inviteRef.set({
+        ...baseData,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+
+    await firestore.collection('activity_logs').doc().set({
+      actorUid: caller.uid,
+      actorEmail: caller.email,
+      actorRole: caller.role,
+      action: 'invite',
+      entityType: 'admin_invite',
+      entityId: emailKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
+      summary: `Sent ${formatRoleLabel(role)} invitation email to ${emailKey} (messageId=${emailMessageId}).`,
+      timestamp: FieldValue.serverTimestamp(),
+    });
+
+    console.info(
+      JSON.stringify({
+        scope: 'brand-yatra-admin-api',
+        route: '/api/admin/invite',
+        stage: 'invite_sent',
+        status: 'delivered',
+        recipientDomain: extractEmailDomain(emailKey),
+        role,
+        emailMessageId,
+        expiresAtIso,
+      })
+    );
+
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        email: emailKey,
+        displayName,
+        role,
+        status: 'pending',
+        expiresAtMs,
+        emailDelivered: true,
+        emailMessageId,
+        message: `Invitation email sent to ${emailKey} as ${formatRoleLabel(role)}.`,
+      },
+    };
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite',
+      stage: 'persist_invite',
+      code: 'INVITE_PERSIST_FAILED',
+      error: err,
+      meta: init.meta,
+      extra: {
+        recipientDomain: extractEmailDomain(emailKey),
+        emailMessageId,
+        role,
+      },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_PERSIST_FAILED',
+        emailMessageId,
+        message:
+          'Invitation email was sent, but saving the invitation record failed. Please check server logs before resending.',
+      },
+    };
+  }
+}
+
+export async function handleAdminInviteAcceptRequest(
+  authHeader: string | string[] | undefined,
+  rawBody: unknown
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const headerStr = Array.isArray(authHeader) ? authHeader[0] : authHeader;
+  if (!headerStr || !headerStr.startsWith('Bearer ')) {
+    return {
+      statusCode: 401,
+      payload: {
+        ok: false,
+        code: 'MISSING_AUTH_HEADER',
+        message: 'Please sign in with the invited email address to accept this invitation.',
+      },
+    };
+  }
+
+  const idToken = headerStr.slice('Bearer '.length).trim();
+  if (!idToken) {
+    return {
+      statusCode: 401,
+      payload: {
+        ok: false,
+        code: 'EMPTY_TOKEN',
+        message: 'Empty Firebase ID token.',
+      },
+    };
+  }
+
+  const bodyObj =
+    rawBody && typeof rawBody === 'object'
+      ? (rawBody as Record<string, unknown>)
+      : {};
+  const rawInviteToken =
+    typeof bodyObj.token === 'string' ? bodyObj.token.trim() : '';
+  const bodyEmail =
+    typeof bodyObj.email === 'string' ? bodyObj.email.trim().toLowerCase() : '';
+
+  if (!rawInviteToken || rawInviteToken.length < 16 || rawInviteToken.length > 256) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVITE_TOKEN_INVALID',
+        message: 'This invitation link is invalid or incomplete.',
+      },
+    };
+  }
+
+  const init = resolveAdminApp('/api/admin/invite-accept');
+  if (!init.ok) {
+    return {
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        message: init.message,
+      },
+    };
+  }
+
+  const { app, meta } = init;
+  const authAdmin = getAuth(app);
+  let decoded;
+  try {
+    decoded = await authAdmin.verifyIdToken(idToken);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-accept',
+      stage: 'verify_id_token',
+      code: 'TOKEN_INVALID',
+      error: err,
+      meta,
+    });
+    return {
+      statusCode: 401,
+      payload: {
+        ok: false,
+        code: 'TOKEN_INVALID',
+        message: 'Your sign-in session is invalid or expired. Please sign in again.',
+      },
+    };
+  }
+
+  const verifiedEmail = (decoded.email || '').trim().toLowerCase();
+  if (!decoded.email_verified || !verifiedEmail) {
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'EMAIL_UNVERIFIED',
+        message: 'Please verify your email address before accepting this invitation.',
+      },
+    };
+  }
+
+  if (bodyEmail && bodyEmail !== verifiedEmail) {
+    return {
+      statusCode: 403,
+      payload: {
+        ok: false,
+        code: 'INVITE_EMAIL_MISMATCH',
+        message: `This invitation was sent to ${bodyEmail}, but you are signed in as ${verifiedEmail}. Sign out and sign in with ${bodyEmail}.`,
+      },
+    };
+  }
+
+  const presentedHash = hashInviteToken(rawInviteToken);
+  const firestore = getFirestoreForAdmin(app, meta.databaseId);
+
+  let acceptedRole: InviteAdminRole | null = null;
+  let acceptedDisplayName = '';
+
+  try {
+    const txOutcome = await firestore.runTransaction<
+      | { ok: true; role: InviteAdminRole; displayName: string }
+      | { ok: false; statusCode: number; code: string; message: string }
+    >(async (tx) => {
+      const inviteRef = firestore.doc(`adminInvites/${verifiedEmail}`);
+      const inviteSnap = await tx.get(inviteRef);
+      if (!inviteSnap.exists) {
+        return {
+          ok: false,
+          statusCode: 404,
+          code: 'INVITE_NOT_FOUND',
+          message: `No active invitation was found for ${verifiedEmail}. Make sure you are signed in with the exact email address that received the invite.`,
+        };
+      }
+
+      const invite = inviteSnap.data() || {};
+      const status = typeof invite.status === 'string' ? invite.status : '';
+      if (status === 'accepted') {
+        return {
+          ok: false,
+          statusCode: 409,
+          code: 'INVITE_ALREADY_ACCEPTED',
+          message: 'This invitation has already been accepted. Click "Re-check Permissions" to open the Admin Console.',
+        };
+      }
+      if (invite.active !== true || status === 'revoked') {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'INVITE_REVOKED',
+          message: 'This invitation is no longer active. Ask the Super Admin to send a new invitation.',
+        };
+      }
+
+      const storedHash = typeof invite.tokenHash === 'string' ? invite.tokenHash : '';
+      if (!storedHash || !timingSafeHexEqual(storedHash, presentedHash)) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'INVITE_TOKEN_INVALID',
+          message: 'This invitation link is invalid or has been replaced by a newer invitation.',
+        };
+      }
+
+      const expiresAtMs = getInviteExpiryMs(invite);
+      if (!expiresAtMs || expiresAtMs <= Date.now()) {
+        tx.update(inviteRef, {
+          active: false,
+          status: 'expired',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return {
+          ok: false,
+          statusCode: 410,
+          code: 'INVITE_EXPIRED',
+          message: 'This invitation link has expired. Ask the Super Admin to send a fresh invitation.',
+        };
+      }
+
+      const inviteRole =
+        invite.role === 'super_admin' || invite.role === 'editor'
+          ? (invite.role as InviteAdminRole)
+          : null;
+      if (!inviteRole) {
+        return {
+          ok: false,
+          statusCode: 400,
+          code: 'INVALID_ROLE',
+          message: 'This invitation is missing a valid administrator role.',
+        };
+      }
+
+      const adminRef = firestore.doc(`admins/${decoded.uid}`);
+      const adminSnap = await tx.get(adminRef);
+      if (adminSnap.exists && adminSnap.data()?.active === false) {
+        return {
+          ok: false,
+          statusCode: 403,
+          code: 'ADMIN_DEACTIVATED',
+          message: 'This administrator account has been deactivated and cannot accept an invitation.',
+        };
+      }
+
+      const displayName = (
+        (typeof invite.displayName === 'string' && invite.displayName.trim()) ||
+        (typeof decoded.name === 'string' && decoded.name.trim()) ||
+        'Brand Yatra Administrator'
+      ).slice(0, 120);
+      const addedBy =
+        typeof invite.invitedBy === 'string' && invite.invitedBy.trim()
+          ? invite.invitedBy.trim().slice(0, 180)
+          : 'admin_invite';
+
+      if (adminSnap.exists) {
+        tx.update(adminRef, {
+          email: verifiedEmail,
+          displayName,
+          role: inviteRole,
+          active: true,
+          addedBy,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        tx.set(adminRef, {
+          uid: decoded.uid,
+          email: verifiedEmail,
+          displayName,
+          role: inviteRole,
+          active: true,
+          addedBy,
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      tx.update(inviteRef, {
+        active: false,
+        status: 'accepted',
+        acceptedByUid: decoded.uid,
+        acceptedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      const logRef = firestore.collection('activity_logs').doc();
+      tx.set(logRef, {
+        actorUid: decoded.uid,
+        actorEmail: verifiedEmail,
+        actorRole: inviteRole,
+        action: 'activate',
+        entityType: 'admin',
+        entityId: decoded.uid,
+        summary: `Accepted ${formatRoleLabel(inviteRole)} invitation from ${addedBy}.`,
+        timestamp: FieldValue.serverTimestamp(),
+      });
+
+      return { ok: true, role: inviteRole, displayName };
+    });
+
+    if (!txOutcome.ok) {
+      return {
+        statusCode: txOutcome.statusCode,
+        payload: {
+          ok: false,
+          code: txOutcome.code,
+          message: txOutcome.message,
+        },
+      };
+    }
+
+    acceptedRole = txOutcome.role;
+    acceptedDisplayName = txOutcome.displayName;
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-accept',
+      stage: 'accept_transaction',
+      code: 'INVITE_ACCEPT_FAILED',
+      error: err,
+      meta,
+      extra: { recipientDomain: extractEmailDomain(verifiedEmail) },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_ACCEPT_FAILED',
+        message: 'Unable to activate your administrator account right now. Please try again.',
+      },
+    };
+  }
+
+  /* Sync Firebase Auth custom claims so security rules work via claims immediately after token refresh */
+  try {
+    const userRecord = await authAdmin.getUser(decoded.uid);
+    await authAdmin.setCustomUserClaims(decoded.uid, {
+      ...(userRecord.customClaims || {}),
+      admin: true,
+      role: acceptedRole,
+    });
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-accept',
+      stage: 'set_custom_claims',
+      code: 'CLAIMS_SYNC_WARNING',
+      error: err,
+      meta,
+      extra: { recipientDomain: extractEmailDomain(verifiedEmail), role: acceptedRole },
+    });
+    /* Active Firestore admins/{uid} record still grants access via hasActiveAdminRecord() */
+  }
+
+  console.info(
+    JSON.stringify({
+      scope: 'brand-yatra-admin-api',
+      route: '/api/admin/invite-accept',
+      stage: 'invite_accepted',
+      status: 'accepted',
+      recipientDomain: extractEmailDomain(verifiedEmail),
+      role: acceptedRole,
+    })
+  );
+
+  return {
+    statusCode: 200,
+    payload: {
+      ok: true,
+      uid: decoded.uid,
+      email: verifiedEmail,
+      displayName: acceptedDisplayName,
+      role: acceptedRole,
+      message: `Invitation accepted! Your ${formatRoleLabel(acceptedRole)} access is now active.`,
+    },
+  };
+}

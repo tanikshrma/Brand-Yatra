@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, RefreshCw, ShieldCheck, UserPlus } from 'lucide-react';
 import {
   listAdmins,
-  saveAdminInvite,
   updateAdminUser,
   type CmsActor,
 } from '../../cms/repository';
@@ -44,6 +43,7 @@ export function AdminUsersManager({
   const [inviteEmail, setInviteEmail] = useState('');
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<AdminRole>('editor');
+  const [inviteError, setInviteError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   const [editing, setEditing] = useState<AdminUserRecord | null>(null);
@@ -74,23 +74,59 @@ export function AdminUsersManager({
 
   const handleInvite = async (e: FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail.trim() || !inviteName.trim()) return;
+    const cleanEmail = inviteEmail.trim().toLowerCase();
+    const cleanName = inviteName.trim();
+    if (!cleanEmail || !cleanName) return;
+
+    setInviteError(null);
     setSaving(true);
     try {
-      await saveAdminInvite(actor, {
-        email: inviteEmail.trim().toLowerCase(),
-        displayName: inviteName.trim(),
-        role: inviteRole,
-        active: true,
-        invitedBy: actor.email,
+      const token = await auth?.currentUser?.getIdToken(true);
+      if (!token) {
+        throw new Error('Your session has expired. Please sign in again.');
+      }
+
+      const res = await fetch('/api/admin/invite', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          displayName: cleanName,
+          email: cleanEmail,
+          role: inviteRole,
+        }),
       });
-      pushToast(`Invited ${inviteEmail.trim()} as ${inviteRole}.`, 'success');
+
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        emailDelivered?: boolean;
+        message?: string;
+      } | null;
+
+      if (!res.ok || !data?.ok || data.emailDelivered !== true) {
+        const msg =
+          data?.message ||
+          `Invitation email delivery failed (HTTP ${res.status}).`;
+        setInviteError(msg);
+        pushToast(msg, 'error');
+        return;
+      }
+
+      pushToast(
+        data.message || `Invitation email sent to ${cleanEmail} as ${inviteRole}.`,
+        'success'
+      );
       setInviteOpen(false);
       setInviteEmail('');
       setInviteName('');
       setInviteRole('editor');
+      setInviteError(null);
     } catch (err) {
-      pushToast(extractErrorMessage(err, 'Invite failed.'), 'error');
+      const msg = extractErrorMessage(err, 'Unable to send administrator invitation.');
+      setInviteError(msg);
+      pushToast(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -155,7 +191,14 @@ export function AdminUsersManager({
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               Refresh
             </AdminButton>
-            <AdminButton variant="primary" size="sm" onClick={() => setInviteOpen(true)}>
+            <AdminButton
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setInviteError(null);
+                setInviteOpen(true);
+              }}
+            >
               <UserPlus className="w-4 h-4" />
               Invite Admin
             </AdminButton>
@@ -225,13 +268,24 @@ export function AdminUsersManager({
         </div>
       )}
 
-      <Modal open={inviteOpen} title="Invite Administrator" onClose={() => setInviteOpen(false)} size="sm">
+      <Modal
+        open={inviteOpen}
+        title="Invite Administrator"
+        onClose={() => {
+          setInviteError(null);
+          setInviteOpen(false);
+        }}
+        size="sm"
+      >
         <form onSubmit={handleInvite} className="space-y-4">
           <Field label="Display Name" required>
             <TextInput
               required
               value={inviteName}
-              onChange={(e) => setInviteName(e.target.value)}
+              onChange={(e) => {
+                setInviteError(null);
+                setInviteName(e.target.value);
+              }}
             />
           </Field>
           <Field label="Verified Email Address" required>
@@ -239,24 +293,45 @@ export function AdminUsersManager({
               required
               type="email"
               value={inviteEmail}
-              onChange={(e) => setInviteEmail(e.target.value)}
+              onChange={(e) => {
+                setInviteError(null);
+                setInviteEmail(e.target.value);
+              }}
             />
           </Field>
           <Field label="Role">
             <SelectInput
               value={inviteRole}
-              onChange={(e) => setInviteRole(e.target.value as AdminRole)}
+              onChange={(e) => {
+                setInviteError(null);
+                setInviteRole(e.target.value as AdminRole);
+              }}
             >
               <option value="editor">Editor (no permanent delete / no admin management)</option>
               <option value="super_admin">Super Admin (full access)</option>
             </SelectInput>
           </Field>
+          {inviteError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 p-3 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+            >
+              <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+              <span>{inviteError}</span>
+            </div>
+          )}
           <div className="flex justify-end gap-2 pt-2">
-            <AdminButton variant="secondary" onClick={() => setInviteOpen(false)}>
+            <AdminButton
+              variant="secondary"
+              onClick={() => {
+                setInviteError(null);
+                setInviteOpen(false);
+              }}
+            >
               Cancel
             </AdminButton>
             <AdminButton type="submit" variant="primary" disabled={saving}>
-              {saving ? 'Inviting…' : 'Send Invite'}
+              {saving ? 'Sending Invite…' : 'Send Invite'}
             </AdminButton>
           </div>
         </form>

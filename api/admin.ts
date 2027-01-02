@@ -1,6 +1,7 @@
 import {
   bootstrapSuperAdmin,
   logServerAdminDiagnostic,
+  resolveRequestOrigin,
   syncAdminClaims,
   verifyFirebaseBearerToken,
 } from '../src/server/shared.ts';
@@ -19,7 +20,7 @@ interface ServerlessResponse {
   setHeader: (key: string, value: string) => void;
 }
 
-type AdminAction = 'verify' | 'bootstrap' | 'claims' | 'seed';
+type AdminAction = 'verify' | 'bootstrap' | 'claims' | 'seed' | 'invite' | 'invite-accept';
 
 const ACTION_CONFIG: Record<
   AdminAction,
@@ -48,6 +49,18 @@ const ACTION_CONFIG: Record<
     errorCode: 'UNHANDLED_SEED_ERROR',
     errorMessage:
       'Unexpected server error while importing website data. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+  },
+  invite: {
+    route: '/api/admin/invite',
+    errorCode: 'UNHANDLED_INVITE_ERROR',
+    errorMessage:
+      'Unexpected server error while sending administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+  },
+  'invite-accept': {
+    route: '/api/admin/invite-accept',
+    errorCode: 'UNHANDLED_INVITE_ACCEPT_ERROR',
+    errorMessage:
+      'Unexpected server error while accepting administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
   },
 };
 
@@ -131,6 +144,20 @@ export default async function handler(
       case 'seed': {
         const { handleAdminSeedRequest } = await import('../src/server/seed.ts');
         result = await handleAdminSeedRequest(authHeader, body);
+        break;
+      }
+      case 'invite': {
+        const origin = resolveRequestOrigin({
+          forwardedProto: req.headers?.['x-forwarded-proto'],
+          hostHeader: req.headers?.host,
+        });
+        const { handleAdminInviteRequest } = await import('../src/server/invite.ts');
+        result = await handleAdminInviteRequest(authHeader, body, origin);
+        break;
+      }
+      case 'invite-accept': {
+        const { handleAdminInviteAcceptRequest } = await import('../src/server/invite.ts');
+        result = await handleAdminInviteAcceptRequest(authHeader, body);
         break;
       }
     }

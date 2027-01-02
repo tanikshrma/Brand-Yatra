@@ -7,6 +7,7 @@ import {
   MailCheck,
   RefreshCw,
   ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
 import { useCms } from '../../context/CmsContext';
 import { isFirebaseConfigured, missingFirebaseEnvVars } from '../../lib/firebase';
@@ -81,12 +82,20 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     sendAdminVerificationEmail,
     checkEmailVerificationAndRefresh,
     runSuperAdminBootstrap,
+    acceptAdminInvite,
     refreshAdminSession,
     logout,
   } = useCms();
   const { pushToast } = useToast();
 
-  const [email, setEmail] = useState('');
+  const [inviteParams, setInviteParams] = useState<{ token: string; email: string } | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const sp = new URLSearchParams(window.location.search);
+    const token = (sp.get('invite') || '').trim();
+    const emailParam = (sp.get('email') || '').trim().toLowerCase();
+    return token ? { token, email: emailParam } : null;
+  });
+  const [email, setEmail] = useState(inviteParams?.email || '');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resetMode, setResetMode] = useState(false);
@@ -176,6 +185,37 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     }
   };
 
+  const clearInviteFromUrl = () => {
+    setInviteParams(null);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  };
+
+  const handleAcceptInvite = async () => {
+    if (!inviteParams) return;
+    setSubmitting(true);
+    setLocalError(null);
+    try {
+      const res = await acceptAdminInvite(inviteParams.token, inviteParams.email || undefined);
+      if (res.ok) {
+        clearInviteFromUrl();
+        pushToast(res.message, 'success');
+      } else {
+        setLocalError(res.message);
+      }
+    } catch (err) {
+      setLocalError(formatAdminAuthError(err, 'Unable to accept invitation. Please try again.'));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const signedInEmail = (firebaseUser?.email || '').trim().toLowerCase();
+  const hasInviteMismatch = Boolean(
+    inviteParams?.email && signedInEmail && inviteParams.email !== signedInEmail
+  );
+
   return (
     <div className="min-h-screen bg-[#0D0D0D] text-[#F5F5F5] flex flex-col justify-between">
       <header className="flex items-center justify-between px-6 sm:px-10 h-16 border-b border-[#222222]">
@@ -246,47 +286,83 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
             </div>
           ) : firebaseUser && authDenialReason ? (
             <div className="mt-6 space-y-4">
-              <div
-                className={`p-4 border space-y-2 ${
-                  authDenialCode === 'BOOTSTRAP_REQUIRED'
-                    ? 'border-[#F8C311]/40 bg-[#F8C311]/10'
-                    : 'border-[#DC2626]/50 bg-[#DC2626]/10'
-                }`}
-              >
-                <div
-                  className={`flex items-center gap-2 text-sm font-medium ${
-                    authDenialCode === 'BOOTSTRAP_REQUIRED'
-                      ? 'text-[#F8C311]'
-                      : 'text-[#F87171]'
-                  }`}
-                >
-                  {authDenialCode === 'BOOTSTRAP_REQUIRED' ? (
-                    <ShieldCheck className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                  )}
-                  {authDenialCode === 'TOKEN_EXPIRED'
-                    ? 'Session Expired'
-                    : authDenialCode === 'BOOTSTRAP_REQUIRED'
-                      ? 'Initial Super Admin Setup'
-                      : 'Administrator Access Denied'}
+              {inviteParams && !hasInviteMismatch ? (
+                <div className="p-4 border border-[#F8C311]/40 bg-[#F8C311]/10 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#F8C311]">
+                    <UserPlus className="w-4 h-4 shrink-0" />
+                    Administrator Invitation
+                  </div>
+                  <p className="text-xs text-[#E5E5E5] leading-relaxed">
+                    Accept your invitation as <strong>{firebaseUser.email}</strong> to activate your assigned role in Brand Yatra Studio.
+                  </p>
                 </div>
-                <p
-                  className={`text-xs leading-relaxed ${
+              ) : inviteParams && hasInviteMismatch ? (
+                <div className="p-4 border border-[#DC2626]/50 bg-[#DC2626]/10 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#F87171]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    Email Address Mismatch
+                  </div>
+                  <p className="text-xs text-[#FECACA] leading-relaxed">
+                    This invitation was sent to <strong>{inviteParams.email}</strong>, but you are signed in as <strong>{firebaseUser.email}</strong>. Sign out and sign in with the invited account.
+                  </p>
+                </div>
+              ) : (
+                <div
+                  className={`p-4 border space-y-2 ${
                     authDenialCode === 'BOOTSTRAP_REQUIRED'
-                      ? 'text-[#E5E5E5]'
-                      : 'text-[#FECACA]'
+                      ? 'border-[#F8C311]/40 bg-[#F8C311]/10'
+                      : 'border-[#DC2626]/50 bg-[#DC2626]/10'
                   }`}
                 >
-                  {authDenialReason}
-                </p>
-                <p className="text-[11px] text-[#A3A3A3] pt-1 font-mono break-all">
-                  Account: {firebaseUser.email} ({firebaseUser.uid})
-                </p>
-              </div>
-              {localError && <p className="text-xs text-[#F87171]">{localError}</p>}
+                  <div
+                    className={`flex items-center gap-2 text-sm font-medium ${
+                      authDenialCode === 'BOOTSTRAP_REQUIRED'
+                        ? 'text-[#F8C311]'
+                        : 'text-[#F87171]'
+                    }`}
+                  >
+                    {authDenialCode === 'BOOTSTRAP_REQUIRED' ? (
+                      <ShieldCheck className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                    )}
+                    {authDenialCode === 'TOKEN_EXPIRED'
+                      ? 'Session Expired'
+                      : authDenialCode === 'BOOTSTRAP_REQUIRED'
+                        ? 'Initial Super Admin Setup'
+                        : 'Administrator Access Denied'}
+                  </div>
+                  <p
+                    className={`text-xs leading-relaxed ${
+                      authDenialCode === 'BOOTSTRAP_REQUIRED'
+                        ? 'text-[#E5E5E5]'
+                        : 'text-[#FECACA]'
+                    }`}
+                  >
+                    {authDenialReason}
+                  </p>
+                  <p className="text-[11px] text-[#A3A3A3] pt-1 font-mono break-all">
+                    Account: {firebaseUser.email} ({firebaseUser.uid})
+                  </p>
+                </div>
+              )}
+              {localError && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 p-3 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+                >
+                  <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                  <span>{localError}</span>
+                </div>
+              )}
               <div className="flex flex-col gap-2">
-                {needsBootstrap && (
+                {inviteParams && !hasInviteMismatch && (
+                  <AdminButton variant="primary" onClick={handleAcceptInvite} disabled={submitting} className="w-full">
+                    <UserPlus className="w-4 h-4" />
+                    {submitting ? 'Activating Access…' : 'Accept Invitation'}
+                  </AdminButton>
+                )}
+                {!inviteParams && needsBootstrap && (
                   <AdminButton variant="primary" onClick={handleBootstrap} disabled={submitting} className="w-full">
                     <ShieldCheck className="w-4 h-4" />
                     Activate Super Admin Account
@@ -304,6 +380,17 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
             </div>
           ) : (
             <form onSubmit={handleEmailSubmit} className="mt-6 space-y-4">
+              {inviteParams && (
+                <div className="p-3.5 border border-[#F8C311]/40 bg-[#F8C311]/10 space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#F8C311]">
+                    <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                    You have an active administrator invitation
+                  </div>
+                  <p className="text-xs text-[#E5E5E5] leading-relaxed">
+                    Sign in{inviteParams.email ? ` as ${inviteParams.email}` : ' with your invited email'} using Google or email/password to accept your role.
+                  </p>
+                </div>
+              )}
               <Field label="Work Email" required>
                 <TextInput
                   type="email"

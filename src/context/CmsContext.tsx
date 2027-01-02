@@ -93,6 +93,10 @@ export interface CmsContextValue {
   sendAdminVerificationEmail: () => Promise<void>;
   checkEmailVerificationAndRefresh: () => Promise<boolean>;
   runSuperAdminBootstrap: () => Promise<{ ok: boolean; message: string }>;
+  acceptAdminInvite: (
+    inviteToken: string,
+    invitedEmail?: string
+  ) => Promise<{ ok: boolean; code?: string; message: string }>;
   refreshAdminSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -453,6 +457,55 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     };
   }, [verifyUserSession]);
 
+  const acceptAdminInvite = useCallback(
+    async (
+      inviteToken: string,
+      invitedEmail?: string
+    ): Promise<{ ok: boolean; code?: string; message: string }> => {
+      const authInstance = requireFirebaseAuth();
+      const user = authInstance.currentUser;
+      if (!user) {
+        return {
+          ok: false,
+          code: 'NOT_SIGNED_IN',
+          message: 'Please sign in with the invited email address to accept this invitation.',
+        };
+      }
+      const idToken = await user.getIdToken(true);
+      const res = await fetch('/api/admin/invite-accept', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          token: inviteToken,
+          ...(invitedEmail ? { email: invitedEmail } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        code?: string;
+        message?: string;
+      } | null;
+
+      if (res.ok && data?.ok) {
+        await verifyUserSession(user, { forceTokenRefresh: true });
+        return {
+          ok: true,
+          message: data.message || 'Invitation accepted. Administrator access is now active.',
+        };
+      }
+
+      return {
+        ok: false,
+        code: data?.code,
+        message: data?.message || `Unable to accept invitation (HTTP ${res.status}).`,
+      };
+    },
+    [verifyUserSession]
+  );
+
   const refreshAdminSession = useCallback(async () => {
     await verifyUserSession(auth?.currentUser ?? null, { forceTokenRefresh: true });
   }, [verifyUserSession]);
@@ -495,6 +548,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
       runSuperAdminBootstrap,
+      acceptAdminInvite,
       refreshAdminSession,
       logout,
     }),
@@ -524,6 +578,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
       runSuperAdminBootstrap,
+      acceptAdminInvite,
       refreshAdminSession,
       logout,
     ]

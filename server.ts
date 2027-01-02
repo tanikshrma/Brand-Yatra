@@ -24,6 +24,10 @@ import {
 } from './src/server/cloudinary.ts';
 import { handleScheduledPublishCron } from './src/server/cron.ts';
 import { handleAdminSeedRequest } from './src/server/seed.ts';
+import {
+  handleAdminInviteAcceptRequest,
+  handleAdminInviteRequest,
+} from './src/server/invite.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -111,6 +115,31 @@ async function createServer() {
   app.all('/api/admin/seed', async (req: Request, res: Response) => {
     if (rejectNonPost(req, res)) return;
     const result = await handleAdminSeedRequest(req.headers.authorization, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/admin/invite', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const origin = resolveRequestOrigin({
+      forwardedProto: req.headers['x-forwarded-proto'],
+      hostHeader: req.get('host'),
+      protocol: req.protocol,
+      fallbackPort: PORT,
+    });
+    const result = await handleAdminInviteRequest(
+      req.headers.authorization,
+      req.body ?? {},
+      origin
+    );
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/admin/invite-accept', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleAdminInviteAcceptRequest(
+      req.headers.authorization,
+      req.body ?? {}
+    );
     res.status(result.statusCode).json(result.payload);
   });
 
