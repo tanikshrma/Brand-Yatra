@@ -486,14 +486,21 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         code?: string;
+        claimsSynced?: boolean;
+        claimsWarning?: string;
         message?: string;
       } | null;
 
       if (res.ok && data?.ok) {
         await verifyUserSession(user, { forceTokenRefresh: true });
+        const baseMessage =
+          data.message || 'Invitation accepted. Administrator access is now active.';
         return {
           ok: true,
-          message: data.message || 'Invitation accepted. Administrator access is now active.',
+          message:
+            data.claimsSynced === false && data.claimsWarning
+              ? `${baseMessage} ${data.claimsWarning}`
+              : baseMessage,
         };
       }
 

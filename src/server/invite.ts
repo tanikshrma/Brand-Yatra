@@ -503,13 +503,18 @@ export async function handleAdminInviteRequest(
       };
     }
 
-    const existingInviteSnap = await firestore.doc(`adminInvites/${emailKey}`).get();
-    if (existingInviteSnap.exists) {
+    const existingInviteRefs = await findMatchingInviteRefs(firestore, emailKey);
+    const existingInviteSnaps = await Promise.all(existingInviteRefs.map((ref) => ref.get()));
+    for (const existingInviteSnap of existingInviteSnaps) {
+      if (!existingInviteSnap.exists) continue;
       const existingData = existingInviteSnap.data();
-      const status = typeof existingData?.status === 'string' ? existingData.status : '';
+      const status =
+        typeof existingData?.status === 'string'
+          ? existingData.status.trim().toLowerCase()
+          : '';
       const existingExpiry = getInviteExpiryMs(existingData);
 
-      if (status === 'accepted') {
+      if (status === 'accepted' || existingData?.acceptedByUid || existingData?.acceptedAt) {
         return {
           statusCode: 409,
           payload: {
@@ -527,7 +532,7 @@ export async function handleAdminInviteRequest(
             ok: false,
             code: 'INVITE_ALREADY_PENDING',
             expiresAtMs: existingExpiry,
-            message: `A pending invitation was already sent to ${emailKey} and expires on ${new Date(existingExpiry).toUTCString()}. Wait until it expires or revoke it before resending.`,
+            message: `A pending invitation was already sent to ${emailKey} and expires on ${new Date(existingExpiry).toUTCString()}. Delete it before resending.`,
           },
         };
       }
@@ -840,7 +845,12 @@ export async function handleAdminInviteAcceptRequest(
   }
 
   const verifiedEmail = (decoded.email || '').trim().toLowerCase();
-  if (!decoded.email_verified || !verifiedEmail) {
+  if (
+    !decoded.email_verified ||
+    !verifiedEmail ||
+    !EMAIL_REGEX.test(verifiedEmail) ||
+    !isSafeInviteDocId(verifiedEmail)
+  ) {
     return {
       statusCode: 403,
       payload: {
@@ -865,35 +875,52 @@ export async function handleAdminInviteAcceptRequest(
   const presentedHash = hashInviteToken(rawInviteToken);
   const firestore = getFirestoreForAdmin(app, meta.databaseId);
 
+  let candidateRefs: DocumentReference[] = [];
+  try {
+    candidateRefs = await findMatchingInviteRefs(firestore, verifiedEmail);
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-accept',
+      stage: 'lookup_invites',
+      code: 'INVITE_ACCEPT_FAILED',
+      error: err,
+      meta,
+      extra: { recipientDomain: extractEmailDomain(verifiedEmail) },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_ACCEPT_FAILED',
+        message: 'Unable to locate your invitation record right now. Please try again.',
+      },
+    };
+  }
+
   let acceptedRole: InviteAdminRole | null = null;
   let acceptedDisplayName = '';
+  let acceptedAtMs = 0;
 
   try {
     const txOutcome = await firestore.runTransaction<
-      | { ok: true; role: InviteAdminRole; displayName: string }
+      | { ok: true; role: InviteAdminRole; displayName: string; acceptedAtMs: number; updatedInviteCount: number }
       | { ok: false; statusCode: number; code: string; message: string }
     >(async (tx) => {
-      let inviteRef = firestore.doc(`adminInvites/${verifiedEmail}`);
-      let inviteSnap = await tx.get(inviteRef);
-      const matchingInviteQuery = firestore
-        .collection('adminInvites')
-        .where('email', '==', verifiedEmail)
-        .limit(10);
-      const matchingInviteSnaps = await tx.get(matchingInviteQuery);
-
-      if (!inviteSnap.exists && !matchingInviteSnaps.empty) {
-        /* Fallback for legacy docs whose ID wasn't lowercased */
-        const activeMatch =
-          matchingInviteSnaps.docs.find((d) => {
-            const dData = d.data() || {};
-            const st = typeof dData.status === 'string' ? dData.status : '';
-            return dData.active === true && st !== 'revoked' && st !== 'accepted';
-          }) || matchingInviteSnaps.docs[0];
-        inviteRef = activeMatch.ref;
-        inviteSnap = activeMatch;
+      const refsByPath = new Map<string, DocumentReference>();
+      const canonicalRef = firestore.doc(`adminInvites/${verifiedEmail}`);
+      refsByPath.set(canonicalRef.path, canonicalRef);
+      for (const ref of candidateRefs) {
+        refsByPath.set(ref.path, ref);
       }
 
-      if (!inviteSnap.exists) {
+      /* Execute ALL reads strictly before ANY writes */
+      const readRefs = Array.from(refsByPath.values());
+      const inviteSnaps = await Promise.all(readRefs.map((ref) => tx.get(ref)));
+      const adminRef = firestore.doc(`admins/${decoded.uid}`);
+      const adminSnap = await tx.get(adminRef);
+
+      const existingSnaps = inviteSnaps.filter((s) => s.exists);
+      if (existingSnaps.length === 0) {
         return {
           ok: false,
           statusCode: 404,
@@ -902,9 +929,32 @@ export async function handleAdminInviteAcceptRequest(
         };
       }
 
-      const invite = inviteSnap.data() || {};
-      const status = typeof invite.status === 'string' ? invite.status : '';
-      if (status === 'accepted') {
+      /* Prefer a matching pending/active invite whose token hash matches the link presented */
+      const matchingPendingSnap = existingSnaps.find((snap) => {
+        const d = snap.data() || {};
+        const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+        const stored = typeof d.tokenHash === 'string' ? d.tokenHash : '';
+        return d.active === true && st !== 'revoked' && st !== 'accepted' && stored && timingSafeHexEqual(stored, presentedHash);
+      });
+
+      const primarySnap =
+        matchingPendingSnap ||
+        existingSnaps.find((s) => s.ref.path === canonicalRef.path) ||
+        existingSnaps[0];
+      const inviteRef = primarySnap.ref;
+      const invite = primarySnap.data() || {};
+      const status = typeof invite.status === 'string' ? invite.status.trim().toLowerCase() : '';
+
+      if (status === 'accepted' || invite.acceptedByUid || invite.acceptedAt) {
+        if (!adminSnap.exists || adminSnap.data()?.active !== true) {
+          return {
+            ok: false,
+            statusCode: 409,
+            code: 'INVITE_ACCEPTED_MISSING_ADMIN',
+            message:
+              'This invitation was already marked accepted, but no active administrator profile exists for your account. Ask the Super Admin to delete the old invite and send a new one.',
+          };
+        }
         return {
           ok: false,
           statusCode: 409,
@@ -912,6 +962,7 @@ export async function handleAdminInviteAcceptRequest(
           message: 'This invitation has already been accepted. Click "Re-check Permissions" to open the Admin Console.',
         };
       }
+
       if (invite.active !== true || status === 'revoked') {
         return {
           ok: false,
@@ -931,8 +982,9 @@ export async function handleAdminInviteAcceptRequest(
         };
       }
 
+      const nowMs = Date.now();
       const expiresAtMs = getInviteExpiryMs(invite);
-      if (!expiresAtMs || expiresAtMs <= Date.now()) {
+      if (!expiresAtMs || expiresAtMs <= nowMs) {
         tx.update(inviteRef, {
           active: false,
           status: 'expired',
@@ -959,8 +1011,6 @@ export async function handleAdminInviteAcceptRequest(
         };
       }
 
-      const adminRef = firestore.doc(`admins/${decoded.uid}`);
-      const adminSnap = await tx.get(adminRef);
       if (adminSnap.exists && adminSnap.data()?.active === false) {
         return {
           ok: false,
@@ -982,6 +1032,7 @@ export async function handleAdminInviteAcceptRequest(
 
       if (adminSnap.exists) {
         tx.update(adminRef, {
+          uid: decoded.uid,
           email: verifiedEmail,
           displayName,
           role: inviteRole,
@@ -1008,15 +1059,21 @@ export async function handleAdminInviteAcceptRequest(
         acceptedByUid: decoded.uid,
         acceptedAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
+        tokenHash: FieldValue.delete(),
       };
-      tx.update(inviteRef, acceptedUpdate);
-
-      /* Ensure any duplicate invite docs for this same email are also marked accepted */
-      for (const extraDoc of matchingInviteSnaps.docs) {
-        if (extraDoc.ref.path === inviteRef.path) continue;
-        const extraData = extraDoc.data() || {};
-        if (extraData.status !== 'accepted' || extraData.active === true) {
-          tx.update(extraDoc.ref, acceptedUpdate);
+      let updatedInviteCount = 0;
+      for (const snap of existingSnaps) {
+        const d = snap.data() || {};
+        const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+        if (
+          snap.ref.path === inviteRef.path ||
+          st !== 'accepted' ||
+          d.active === true ||
+          d.acceptedByUid !== decoded.uid ||
+          !d.acceptedAt
+        ) {
+          tx.update(snap.ref, acceptedUpdate);
+          updatedInviteCount += 1;
         }
       }
 
@@ -1032,7 +1089,13 @@ export async function handleAdminInviteAcceptRequest(
         timestamp: FieldValue.serverTimestamp(),
       });
 
-      return { ok: true, role: inviteRole, displayName };
+      return {
+        ok: true,
+        role: inviteRole,
+        displayName,
+        acceptedAtMs: nowMs,
+        updatedInviteCount,
+      };
     });
 
     if (!txOutcome.ok) {
@@ -1048,6 +1111,7 @@ export async function handleAdminInviteAcceptRequest(
 
     acceptedRole = txOutcome.role;
     acceptedDisplayName = txOutcome.displayName;
+    acceptedAtMs = txOutcome.acceptedAtMs;
   } catch (err) {
     logServerAdminDiagnostic({
       route: '/api/admin/invite-accept',
@@ -1068,6 +1132,8 @@ export async function handleAdminInviteAcceptRequest(
   }
 
   /* Sync Firebase Auth custom claims so security rules work via claims immediately after token refresh */
+  let claimsSynced = false;
+  let claimsWarning: string | undefined;
   try {
     const userRecord = await authAdmin.getUser(decoded.uid);
     await authAdmin.setCustomUserClaims(decoded.uid, {
@@ -1075,7 +1141,10 @@ export async function handleAdminInviteAcceptRequest(
       admin: true,
       role: acceptedRole,
     });
+    claimsSynced = true;
   } catch (err) {
+    claimsWarning =
+      'Your admin account is active, but automatic custom-claim sync could not finish. A Super Admin can click "Sync Claims" if needed.';
     logServerAdminDiagnostic({
       route: '/api/admin/invite-accept',
       stage: 'set_custom_claims',
@@ -1095,6 +1164,7 @@ export async function handleAdminInviteAcceptRequest(
       status: 'accepted',
       recipientDomain: extractEmailDomain(verifiedEmail),
       role: acceptedRole,
+      claimsSynced,
     })
   );
 
@@ -1106,6 +1176,11 @@ export async function handleAdminInviteAcceptRequest(
       email: verifiedEmail,
       displayName: acceptedDisplayName,
       role: acceptedRole,
+      inviteStatus: 'accepted',
+      acceptedByUid: decoded.uid,
+      acceptedAtMs,
+      claimsSynced,
+      ...(claimsWarning ? { claimsWarning } : {}),
       message: `Invitation accepted! Your ${formatRoleLabel(acceptedRole)} access is now active.`,
     },
   };
@@ -1121,6 +1196,52 @@ function isSafeInviteDocId(docId: string): boolean {
     docId !== '.' &&
     !docId.includes('\0')
   );
+}
+
+/**
+ * Finds all adminInvites document references matching a normalized email
+ * (including legacy mixed-case document IDs or mixed-case email fields).
+ */
+async function findMatchingInviteRefs(
+  firestore: ReturnType<typeof getFirestoreForAdmin>,
+  emailKey: string,
+  explicitDocId?: string
+): Promise<DocumentReference[]> {
+  const refsByPath = new Map<string, DocumentReference>();
+
+  const canonicalRef = firestore.doc(`adminInvites/${emailKey}`);
+  const canonicalSnap = await canonicalRef.get();
+  if (canonicalSnap.exists) {
+    refsByPath.set(canonicalRef.path, canonicalRef);
+  }
+
+  if (explicitDocId && explicitDocId !== emailKey && isSafeInviteDocId(explicitDocId)) {
+    const explicitRef = firestore.doc(`adminInvites/${explicitDocId}`);
+    const explicitSnap = await explicitRef.get();
+    if (explicitSnap.exists) {
+      const explicitData = explicitSnap.data() || {};
+      const explicitEmail =
+        typeof explicitData.email === 'string'
+          ? explicitData.email.trim().toLowerCase()
+          : explicitSnap.id.trim().toLowerCase();
+      if (explicitEmail === emailKey || explicitSnap.id.trim().toLowerCase() === emailKey) {
+        refsByPath.set(explicitRef.path, explicitRef);
+      }
+    }
+  }
+
+  /* Bounded scan catches legacy mixed-case IDs or email fields that exact-match queries miss */
+  const allSnap = await firestore.collection('adminInvites').limit(200).get();
+  for (const d of allSnap.docs) {
+    const data = d.data() || {};
+    const docEmail = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+    const idLower = d.id.trim().toLowerCase();
+    if (docEmail === emailKey || idLower === emailKey) {
+      refsByPath.set(d.ref.path, d.ref);
+    }
+  }
+
+  return Array.from(refsByPath.values());
 }
 
 export async function handleAdminInviteDeleteRequest(
@@ -1181,39 +1302,9 @@ export async function handleAdminInviteDeleteRequest(
   const firestore = getFirestoreForAdmin(init.app, init.meta.databaseId);
 
   try {
-    const refsToDelete = new Map<string, DocumentReference>();
+    const matchingRefs = await findMatchingInviteRefs(firestore, emailKey, rawDocId || undefined);
 
-    const canonicalRef = firestore.doc(`adminInvites/${emailKey}`);
-    const canonicalSnap = await canonicalRef.get();
-    if (canonicalSnap.exists) {
-      refsToDelete.set(canonicalRef.path, canonicalRef);
-    }
-
-    if (rawDocId && rawDocId !== emailKey) {
-      const explicitRef = firestore.doc(`adminInvites/${rawDocId}`);
-      const explicitSnap = await explicitRef.get();
-      if (explicitSnap.exists) {
-        const explicitData = explicitSnap.data() || {};
-        const explicitEmail =
-          typeof explicitData.email === 'string'
-            ? explicitData.email.trim().toLowerCase()
-            : explicitSnap.id.trim().toLowerCase();
-        if (explicitEmail === emailKey || explicitSnap.id.trim().toLowerCase() === emailKey) {
-          refsToDelete.set(explicitRef.path, explicitRef);
-        }
-      }
-    }
-
-    const matchingSnap = await firestore
-      .collection('adminInvites')
-      .where('email', '==', emailKey)
-      .limit(20)
-      .get();
-    for (const d of matchingSnap.docs) {
-      refsToDelete.set(d.ref.path, d.ref);
-    }
-
-    if (refsToDelete.size === 0) {
+    if (matchingRefs.length === 0) {
       return {
         statusCode: 404,
         payload: {
@@ -1225,7 +1316,7 @@ export async function handleAdminInviteDeleteRequest(
     }
 
     const batch = firestore.batch();
-    for (const ref of refsToDelete.values()) {
+    for (const ref of matchingRefs) {
       batch.delete(ref);
     }
     const logRef = firestore.collection('activity_logs').doc();
@@ -1236,7 +1327,7 @@ export async function handleAdminInviteDeleteRequest(
       action: 'delete',
       entityType: 'admin_invite',
       entityId: emailKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128),
-      summary: `Deleted ${refsToDelete.size} invitation record(s) for ${emailKey}.`,
+      summary: `Deleted ${matchingRefs.length} invitation record(s) for ${emailKey}.`,
       timestamp: FieldValue.serverTimestamp(),
     });
     await batch.commit();
@@ -1248,7 +1339,7 @@ export async function handleAdminInviteDeleteRequest(
         stage: 'invite_deleted',
         status: 'deleted',
         recipientDomain: extractEmailDomain(emailKey),
-        deletedCount: refsToDelete.size,
+        deletedCount: matchingRefs.length,
       })
     );
 
@@ -1257,7 +1348,7 @@ export async function handleAdminInviteDeleteRequest(
       payload: {
         ok: true,
         email: emailKey,
-        deletedCount: refsToDelete.size,
+        deletedCount: matchingRefs.length,
         message: `Invitation request for ${emailKey} deleted.`,
       },
     };

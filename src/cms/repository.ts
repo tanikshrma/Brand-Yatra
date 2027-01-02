@@ -116,10 +116,26 @@ function assertSuperAdmin(actor: CmsActor, operation: string): void {
 }
 
 function timestampToMs(val: unknown): number {
-  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as Timestamp).toMillis === 'function') {
-    return (val as Timestamp).toMillis();
+  if (val && typeof val === 'object') {
+    if ('toMillis' in val && typeof (val as Timestamp).toMillis === 'function') {
+      return (val as Timestamp).toMillis();
+    }
+    const obj = val as { seconds?: unknown; _seconds?: unknown };
+    if (typeof obj.seconds === 'number' && Number.isFinite(obj.seconds)) {
+      return obj.seconds * 1000;
+    }
+    if (typeof obj._seconds === 'number' && Number.isFinite(obj._seconds)) {
+      return obj._seconds * 1000;
+    }
+    if (val instanceof Date && Number.isFinite(val.getTime())) {
+      return val.getTime();
+    }
   }
   if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
   return 0;
 }
 
@@ -1272,7 +1288,8 @@ function mapAdminInviteDoc(docId: string, raw: Record<string, unknown>): AdminIn
     typeof raw.acceptedByUid === 'string' && raw.acceptedByUid.trim()
       ? raw.acceptedByUid.trim()
       : undefined;
-  const rawStatus = typeof raw.status === 'string' ? raw.status : undefined;
+  const rawStatus =
+    typeof raw.status === 'string' ? raw.status.trim().toLowerCase() : undefined;
   const status =
     rawStatus === 'accepted' || acceptedByUid || acceptedAtMs > 0
       ? 'accepted'

@@ -205,30 +205,52 @@ export function AdminUsersManager({
       });
     }
 
-    const seenInviteEmails = new Set<string>();
+    /* Deduplicate invites by normalized email using status priority so an accepted doc always wins over legacy pending duplicates */
+    const statusRank: Record<AdminDirectoryStatus, number> = {
+      Active: 4,
+      'Pending Invitation': 3,
+      Expired: 2,
+      Deactivated: 1,
+    };
+    const bestInviteByEmail = new Map<
+      string,
+      { invite: AdminInviteRecord; status: AdminDirectoryStatus; updatedAtMs: number }
+    >();
+
     for (const invite of invites) {
       const normalizedEmail = (invite.email || '').trim().toLowerCase();
       if (!normalizedEmail) continue;
-      /* Once the invited user accepts and exists in admins, show only their admin record */
+      /* Once the invited user exists in admins (matched by email or acceptedByUid), show only their admin record */
       if (
         adminEmails.has(normalizedEmail) ||
-        (invite.acceptedByUid && adminUids.has(invite.acceptedByUid)) ||
-        seenInviteEmails.has(normalizedEmail)
+        (invite.acceptedByUid && adminUids.has(invite.acceptedByUid))
       ) {
         continue;
       }
-      seenInviteEmails.add(normalizedEmail);
 
+      const status = resolveInviteStatus(invite, nowMs);
+      const updatedAtMs = invite.acceptedAtMs || invite.updatedAtMs || invite.createdAtMs || 0;
+      const existing = bestInviteByEmail.get(normalizedEmail);
+      if (
+        !existing ||
+        statusRank[status] > statusRank[existing.status] ||
+        (statusRank[status] === statusRank[existing.status] && updatedAtMs > existing.updatedAtMs)
+      ) {
+        bestInviteByEmail.set(normalizedEmail, { invite, status, updatedAtMs });
+      }
+    }
+
+    for (const [normalizedEmail, entry] of bestInviteByEmail.entries()) {
       combined.push({
         kind: 'invite',
-        key: `invite:${invite.id || normalizedEmail}`,
-        displayName: invite.displayName || normalizedEmail,
+        key: `invite:${entry.invite.id || normalizedEmail}`,
+        displayName: entry.invite.displayName || normalizedEmail,
         email: normalizedEmail,
-        role: invite.role,
-        status: resolveInviteStatus(invite, nowMs),
-        updatedAtMs: invite.updatedAtMs || invite.createdAtMs || 0,
-        expiresAtMs: invite.expiresAtMs,
-        invite,
+        role: entry.invite.role,
+        status: entry.status,
+        updatedAtMs: entry.updatedAtMs,
+        expiresAtMs: entry.invite.expiresAtMs,
+        invite: entry.invite,
       });
     }
 
@@ -510,17 +532,19 @@ export function AdminUsersManager({
                                 ? 'Accepted'
                                 : 'Inactive invite'}
                         </span>
-                        <AdminButton
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => setDeletingInvite(row.invite)}
-                          disabled={deleting && deletingInvite?.email === row.invite.email}
-                          className="text-[#F87171] hover:text-[#FCA5A5]"
-                          aria-label={`Delete invitation for ${row.email}`}
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Delete
-                        </AdminButton>
+                        {row.status !== 'Active' && (
+                          <AdminButton
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setDeletingInvite(row.invite)}
+                            disabled={deleting && deletingInvite?.email === row.invite.email}
+                            className="text-[#F87171] hover:text-[#FCA5A5]"
+                            aria-label={`Delete invitation for ${row.email}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </AdminButton>
+                        )}
                       </div>
                     )}
                   </td>
@@ -629,7 +653,7 @@ export function AdminUsersManager({
             <Field label="Role">
               <SelectInput
                 value={editing.role}
-                disabled={editing.uid === actor.uid}
+                disabled={editing.uid === stableActor.uid}
                 onChange={(e) => setEditing({ ...editing, role: e.target.value as AdminRole })}
               >
                 <option value="editor">Editor</option>
