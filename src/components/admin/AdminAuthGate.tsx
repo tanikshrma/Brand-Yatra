@@ -1,7 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
+  Clock,
   KeyRound,
   LogOut,
   MailCheck,
@@ -9,10 +10,10 @@ import {
   ShieldCheck,
   UserPlus,
 } from 'lucide-react';
-import { useCms } from '../../context/CmsContext';
+import { useCms, type VerifiedInviteInfo } from '../../context/CmsContext';
 import { isFirebaseConfigured, missingFirebaseEnvVars } from '../../lib/firebase';
 import { BrandLogo } from '../ui/BrandLogo';
-import { AdminButton, Field, TextInput, useToast } from './ui';
+import { AdminButton, Field, TextInput, formatAdminDateTime, useToast } from './ui';
 
 function formatAdminAuthError(err: unknown, fallback: string): string {
   const code =
@@ -28,6 +29,10 @@ function formatAdminAuthError(err: unknown, fallback: string): string {
     case 'auth/wrong-password':
     case 'auth/user-not-found':
       return 'Incorrect email address or password. Please check your credentials and try again.';
+    case 'auth/email-already-in-use':
+      return 'An account already exists for this email. Sign in with your existing password or Google account to accept your invitation.';
+    case 'auth/weak-password':
+      return 'Please choose a stronger password with at least 8 characters.';
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
     case 'auth/missing-password':
@@ -82,6 +87,10 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     sendAdminVerificationEmail,
     checkEmailVerificationAndRefresh,
     runSuperAdminBootstrap,
+    verifyAdminInvite,
+    createAccountAndAcceptInvite,
+    signInAndAcceptInvite,
+    signInWithGoogleAndAcceptInvite,
     acceptAdminInvite,
     refreshAdminSession,
     logout,
@@ -95,12 +104,60 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     const emailParam = (sp.get('email') || '').trim().toLowerCase();
     return token ? { token, email: emailParam } : null;
   });
+  const [inviteVerification, setInviteVerification] = useState<
+    | { status: 'loading' }
+    | { status: 'valid'; info: VerifiedInviteInfo }
+    | { status: 'invalid'; code?: string; message: string }
+    | null
+  >(inviteParams ? { status: 'loading' } : null);
+  const [inviteAuthMode, setInviteAuthMode] = useState<'create' | 'signin'>('create');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [existingPassword, setExistingPassword] = useState('');
+  const [inviteResetMode, setInviteResetMode] = useState(false);
+  const [inviteResetSent, setInviteResetSent] = useState(false);
+
   const [email, setEmail] = useState(inviteParams?.email || '');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [resetSent, setResetSent] = useState(false);
+
+  useEffect(() => {
+    if (!inviteParams || !isFirebaseConfigured) {
+      setInviteVerification(null);
+      return;
+    }
+    let active = true;
+    setInviteVerification({ status: 'loading' });
+    setLocalError(null);
+    verifyAdminInvite(inviteParams.token, inviteParams.email || undefined)
+      .then((res) => {
+        if (!active) return;
+        if (res.ok) {
+          setInviteVerification({ status: 'valid', info: res.invite });
+          setEmail(res.invite.email);
+          setInviteAuthMode(res.invite.accountExists === true ? 'signin' : 'create');
+        } else {
+          setInviteVerification({
+            status: 'invalid',
+            code: res.code,
+            message: res.message,
+          });
+        }
+      })
+      .catch(() => {
+        if (!active) return;
+        setInviteVerification({
+          status: 'invalid',
+          message: 'Unable to verify this invitation link right now. Please try again.',
+        });
+      });
+    return () => {
+      active = false;
+    };
+  }, [inviteParams, verifyAdminInvite]);
 
   const handleEmailSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -187,17 +244,23 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
 
   const clearInviteFromUrl = () => {
     setInviteParams(null);
+    setInviteVerification(null);
+    setNewPassword('');
+    setConfirmPassword('');
+    setExistingPassword('');
+    setInviteResetMode(false);
+    setInviteResetSent(false);
     if (typeof window !== 'undefined') {
-      window.history.replaceState({}, '', window.location.pathname);
+      window.history.replaceState({}, '', '/admin');
     }
   };
 
   const handleAcceptInvite = async () => {
-    if (!inviteParams) return;
+    if (!inviteParams || inviteVerification?.status !== 'valid') return;
     setSubmitting(true);
     setLocalError(null);
     try {
-      const res = await acceptAdminInvite(inviteParams.token, inviteParams.email || undefined);
+      const res = await acceptAdminInvite(inviteParams.token, inviteVerification.info.email);
       if (res.ok) {
         clearInviteFromUrl();
         pushToast(res.message, 'success');
@@ -211,10 +274,130 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     }
   };
 
+  const handleCreateAccountAndAccept = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!inviteParams || inviteVerification?.status !== 'valid') return;
+    setLocalError(null);
+
+    if (newPassword.length < 8) {
+      setLocalError('Password must be at least 8 characters long.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setLocalError('Passwords do not match. Please re-enter both fields.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await createAccountAndAcceptInvite(
+        inviteParams.token,
+        inviteVerification.info.email,
+        newPassword
+      );
+      if (res.ok) {
+        clearInviteFromUrl();
+        pushToast(res.message, 'success');
+      } else {
+        setLocalError(res.message);
+      }
+    } catch (err) {
+      const errCode =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : '';
+      if (errCode === 'auth/email-already-in-use') {
+        setInviteAuthMode('signin');
+        setInviteVerification({
+          status: 'valid',
+          info: { ...inviteVerification.info, accountExists: true },
+        });
+        setNewPassword('');
+        setConfirmPassword('');
+        setLocalError(
+          'An account already exists for this email. Sign in below with your existing password or Google account — your password will not be overwritten.'
+        );
+      } else {
+        setLocalError(
+          formatAdminAuthError(err, 'Unable to create your account and accept the invitation.')
+        );
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleExistingAccountAccept = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!inviteParams || inviteVerification?.status !== 'valid') return;
+    setLocalError(null);
+    setSubmitting(true);
+    try {
+      if (inviteResetMode) {
+        await sendAdminPasswordReset(inviteVerification.info.email);
+        setInviteResetSent(true);
+        pushToast('Password reset link sent to your invited email address.', 'success');
+        return;
+      }
+      const res = await signInAndAcceptInvite(
+        inviteParams.token,
+        inviteVerification.info.email,
+        existingPassword
+      );
+      if (res.ok) {
+        clearInviteFromUrl();
+        pushToast(res.message, 'success');
+      } else {
+        setLocalError(res.message);
+      }
+    } catch (err) {
+      setLocalError(
+        formatAdminAuthError(
+          err,
+          inviteResetMode
+            ? 'Unable to send password reset email. Please try again.'
+            : 'Unable to sign in with your existing password. Please try again.'
+        )
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleAcceptInvite = async () => {
+    if (!inviteParams || inviteVerification?.status !== 'valid') return;
+    setLocalError(null);
+    setSubmitting(true);
+    try {
+      const res = await signInWithGoogleAndAcceptInvite(
+        inviteParams.token,
+        inviteVerification.info.email
+      );
+      if (res.ok) {
+        clearInviteFromUrl();
+        pushToast(res.message, 'success');
+      } else {
+        setLocalError(res.message);
+      }
+    } catch (err) {
+      setLocalError(
+        formatAdminAuthError(err, 'Google sign-in could not be completed. Please try again.')
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const signedInEmail = (firebaseUser?.email || '').trim().toLowerCase();
+  const verifiedInviteEmail =
+    inviteVerification?.status === 'valid'
+      ? inviteVerification.info.email
+      : inviteParams?.email || '';
   const hasInviteMismatch = Boolean(
-    inviteParams?.email && signedInEmail && inviteParams.email !== signedInEmail
+    verifiedInviteEmail && signedInEmail && verifiedInviteEmail !== signedInEmail
   );
+
+  const isInvitePage = Boolean(inviteParams);
 
   return (
     <div className="min-h-screen bg-[#0D0D0D] text-[#F5F5F5] flex flex-col justify-between">
@@ -238,10 +421,12 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
             Brand Yatra Studio
           </p>
           <h1 className="mt-2 font-heading text-4xl tracking-wide leading-none text-white">
-            Admin Console
+            {isInvitePage ? 'Accept Invitation' : 'Admin Console'}
           </h1>
           <p className="mt-3 text-sm text-[#A3A3A3]">
-            Sign in with a verified Brand Yatra administrator account to manage website content, media, and enquiries.
+            {isInvitePage
+              ? 'Activate your assigned Brand Yatra Studio CMS role using the invitation sent to your email.'
+              : 'Sign in with a verified Brand Yatra administrator account to manage website content, media, and enquiries.'}
           </p>
 
           {!isFirebaseConfigured ? (
@@ -254,6 +439,297 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
                 Missing build variable(s): {missingFirebaseEnvVars.join(', ')}. Configure them in your environment and rebuild.
               </p>
             </div>
+          ) : isInvitePage ? (
+            !authReady || !inviteVerification || inviteVerification.status === 'loading' ? (
+              <div className="mt-8 py-8 text-center space-y-3">
+                <RefreshCw className="w-6 h-6 text-[#F8C311] animate-spin mx-auto" />
+                <p className="text-sm text-[#A3A3A3]">Verifying invitation link…</p>
+              </div>
+            ) : inviteVerification.status === 'invalid' ? (
+              <div className="mt-6 space-y-4">
+                <div className="p-4 border border-[#DC2626]/50 bg-[#DC2626]/10 space-y-2">
+                  <div className="flex items-center gap-2 text-sm font-medium text-[#F87171]">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    {inviteVerification.code === 'INVITE_EXPIRED'
+                      ? 'Invitation Expired'
+                      : inviteVerification.code === 'INVITE_ALREADY_ACCEPTED'
+                        ? 'Invitation Already Used'
+                        : 'Invitation Unavailable'}
+                  </div>
+                  <p className="text-xs text-[#FECACA] leading-relaxed">
+                    {inviteVerification.message}
+                  </p>
+                </div>
+                <AdminButton
+                  variant="primary"
+                  onClick={clearInviteFromUrl}
+                  className="w-full"
+                >
+                  Go to Admin Sign In
+                </AdminButton>
+              </div>
+            ) : (
+              <div className="mt-6 space-y-5">
+                <div className="p-4 border border-[#F8C311]/40 bg-[#F8C311]/10 space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-2 text-xs font-semibold text-[#F8C311] uppercase tracking-[0.08em]">
+                      <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                      {inviteVerification.info.roleLabel} Invitation
+                    </span>
+                    {inviteVerification.info.expiresAtMs > 0 && (
+                      <span className="inline-flex items-center gap-1 text-[11px] text-[#E5E5E5]/80 tabular-nums">
+                        <Clock className="w-3 h-3 shrink-0" />
+                        Expires {formatAdminDateTime(inviteVerification.info.expiresAtMs)}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#E5E5E5] leading-relaxed">
+                    Hi <strong>{inviteVerification.info.displayName}</strong>, accept this invitation to activate your{' '}
+                    <strong>{inviteVerification.info.roleLabel}</strong> access.
+                  </p>
+                </div>
+
+                {firebaseUser && hasInviteMismatch ? (
+                  <div className="space-y-4">
+                    <div className="p-4 border border-[#DC2626]/50 bg-[#DC2626]/10 space-y-2">
+                      <div className="flex items-center gap-2 text-sm font-medium text-[#F87171]">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        Email Address Mismatch
+                      </div>
+                      <p className="text-xs text-[#FECACA] leading-relaxed">
+                        This invitation was sent to <strong>{inviteVerification.info.email}</strong>, but you are currently signed in as{' '}
+                        <strong>{firebaseUser.email}</strong>. Sign out to continue with the invited email address.
+                      </p>
+                    </div>
+                    <AdminButton
+                      variant="primary"
+                      onClick={logout}
+                      disabled={submitting}
+                      className="w-full"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      Sign Out &amp; Switch Account
+                    </AdminButton>
+                  </div>
+                ) : firebaseUser && !hasInviteMismatch ? (
+                  <div className="space-y-4">
+                    <Field label="Invited Email">
+                      <TextInput
+                        type="email"
+                        value={inviteVerification.info.email}
+                        readOnly
+                        disabled
+                        className="opacity-80 cursor-not-allowed"
+                      />
+                    </Field>
+                    <p className="text-xs text-[#A3A3A3] leading-relaxed">
+                      You are authenticated as <strong className="text-white">{firebaseUser.email}</strong>. Click below to verify your invitation and open the Admin Dashboard.
+                    </p>
+                    {localError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2.5 p-3 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                        <span>{localError}</span>
+                      </div>
+                    )}
+                    <div className="flex flex-col gap-2">
+                      <AdminButton
+                        variant="primary"
+                        onClick={handleAcceptInvite}
+                        disabled={submitting}
+                        className="w-full"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        {submitting ? 'Activating Access…' : 'Accept Invitation'}
+                      </AdminButton>
+                      <AdminButton
+                        variant="ghost"
+                        onClick={logout}
+                        disabled={submitting}
+                        className="w-full"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        Sign Out
+                      </AdminButton>
+                    </div>
+                  </div>
+                ) : inviteAuthMode === 'create' ? (
+                  <form onSubmit={handleCreateAccountAndAccept} className="space-y-4">
+                    <Field label="Invited Email">
+                      <TextInput
+                        type="email"
+                        value={inviteVerification.info.email}
+                        readOnly
+                        disabled
+                        className="opacity-80 cursor-not-allowed"
+                      />
+                    </Field>
+                    <Field label="Create Password" required hint="Minimum 8 characters">
+                      <TextInput
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={8}
+                        required
+                        value={newPassword}
+                        onChange={(e) => {
+                          setLocalError(null);
+                          setNewPassword(e.target.value);
+                        }}
+                        placeholder="Create a new password"
+                      />
+                    </Field>
+                    <Field label="Confirm Password" required>
+                      <TextInput
+                        type="password"
+                        autoComplete="new-password"
+                        minLength={8}
+                        required
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setLocalError(null);
+                          setConfirmPassword(e.target.value);
+                        }}
+                        placeholder="Re-enter your new password"
+                      />
+                    </Field>
+
+                    {localError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2.5 p-3.5 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                        <span>{localError}</span>
+                      </div>
+                    )}
+
+                    <AdminButton type="submit" variant="primary" disabled={submitting} className="w-full">
+                      <UserPlus className="w-4 h-4" />
+                      {submitting ? 'Creating Account…' : 'Accept Invitation'}
+                    </AdminButton>
+
+                    <div className="pt-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInviteAuthMode('signin');
+                          setLocalError(null);
+                          setNewPassword('');
+                          setConfirmPassword('');
+                        }}
+                        className="text-xs text-[#A3A3A3] hover:text-[#F8C311] transition-colors"
+                      >
+                        Already have a Firebase or Google account? Sign in instead
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleExistingAccountAccept} className="space-y-4">
+                    <p className="text-xs text-[#A3A3A3] leading-relaxed">
+                      An account already exists for <strong className="text-white">{inviteVerification.info.email}</strong>. Sign in with your existing credentials — your existing password will never be overwritten.
+                    </p>
+                    <Field label="Invited Email">
+                      <TextInput
+                        type="email"
+                        value={inviteVerification.info.email}
+                        readOnly
+                        disabled
+                        className="opacity-80 cursor-not-allowed"
+                      />
+                    </Field>
+
+                    {!inviteResetMode && (
+                      <Field label="Your Existing Password" required>
+                        <TextInput
+                          type="password"
+                          autoComplete="current-password"
+                          required
+                          value={existingPassword}
+                          onChange={(e) => {
+                            setLocalError(null);
+                            setExistingPassword(e.target.value);
+                          }}
+                          placeholder="Enter your existing password"
+                        />
+                      </Field>
+                    )}
+
+                    {localError && (
+                      <div
+                        role="alert"
+                        className="flex items-start gap-2.5 p-3.5 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+                      >
+                        <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                        <span>{localError}</span>
+                      </div>
+                    )}
+
+                    {inviteResetSent && inviteResetMode && (
+                      <div className="p-3 border border-[#16A34A]/40 bg-[#16A34A]/10 text-xs text-[#86EFAC]">
+                        Reset instructions sent to {inviteVerification.info.email}. Sign in once updated.
+                      </div>
+                    )}
+
+                    <AdminButton type="submit" variant="primary" disabled={submitting} className="w-full">
+                      {inviteResetMode ? <KeyRound className="w-4 h-4" /> : <ShieldCheck className="w-4 h-4" />}
+                      {submitting
+                        ? 'Please wait…'
+                        : inviteResetMode
+                          ? 'Send Reset Link'
+                          : 'Accept Invitation'}
+                    </AdminButton>
+
+                    {!inviteResetMode && (
+                      <>
+                        <div className="relative py-1 flex items-center gap-3">
+                          <span className="h-px flex-1 bg-[#262626]" />
+                          <span className="text-[11px] text-[#737373] uppercase tracking-widest">or</span>
+                          <span className="h-px flex-1 bg-[#262626]" />
+                        </div>
+                        <AdminButton
+                          type="button"
+                          variant="secondary"
+                          onClick={handleGoogleAcceptInvite}
+                          disabled={submitting}
+                          className="w-full"
+                        >
+                          Continue with Google
+                        </AdminButton>
+                      </>
+                    )}
+
+                    <div className="pt-1 flex flex-col gap-2 text-center">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInviteResetMode((prev) => !prev);
+                          setLocalError(null);
+                          setInviteResetSent(false);
+                        }}
+                        className="text-xs text-[#A3A3A3] hover:text-[#F8C311] transition-colors"
+                      >
+                        {inviteResetMode ? 'Back to password sign in' : 'Forgot your password?'}
+                      </button>
+                      {inviteVerification.info.accountExists !== true && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setInviteAuthMode('create');
+                            setInviteResetMode(false);
+                            setLocalError(null);
+                          }}
+                          className="text-xs text-[#A3A3A3] hover:text-[#F8C311] transition-colors"
+                        >
+                          New account? Create a password instead
+                        </button>
+                      )}
+                    </div>
+                  </form>
+                )}
+              </div>
+            )
           ) : !authReady || authChecking ? (
             <div className="mt-8 py-8 text-center space-y-3">
               <RefreshCw className="w-6 h-6 text-[#F8C311] animate-spin mx-auto" />

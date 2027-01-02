@@ -187,12 +187,27 @@ export function AdminUsersManager({
     const nowMs = Date.now();
     const adminEmails = new Set<string>();
     const adminUids = new Set<string>();
+    const bestAdminByKey = new Map<string, AdminUserRecord>();
     const combined: AdminDirectoryRow[] = [];
 
     for (const admin of admins) {
       const normalizedEmail = (admin.email || '').trim().toLowerCase();
       if (normalizedEmail) adminEmails.add(normalizedEmail);
       if (admin.uid) adminUids.add(admin.uid);
+      const dedupeKey = normalizedEmail || admin.uid;
+      const existing = bestAdminByKey.get(dedupeKey);
+      const currentTs = admin.updatedAtMs || admin.createdAtMs || 0;
+      const existingTs = existing ? existing.updatedAtMs || existing.createdAtMs || 0 : 0;
+      if (
+        !existing ||
+        (admin.active && !existing.active) ||
+        (admin.active === existing.active && currentTs > existingTs)
+      ) {
+        bestAdminByKey.set(dedupeKey, admin);
+      }
+    }
+
+    for (const admin of bestAdminByKey.values()) {
       combined.push({
         kind: 'admin',
         key: `admin:${admin.uid}`,

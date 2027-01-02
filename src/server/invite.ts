@@ -244,11 +244,12 @@ function buildInviteEmailContent(params: {
     `Assigned Role: ${roleLabel}`,
     `${roleDesc}`,
     ``,
-    `To accept this invitation, sign in with ${params.invitedEmail} using the link below:`,
+    `To accept this invitation, open the secure link below using ${params.invitedEmail}:`,
     params.inviteUrl,
     ``,
+    `If you are new, you can create your own password on the invitation page. If you already have a Brand Yatra Firebase or Google account with ${params.invitedEmail}, sign in with your existing credentials.`,
     `This secure invitation expires on ${expiryDisplay} (72 hours from now).`,
-    `For your security, only a verified Google or Firebase account matching ${params.invitedEmail} can accept it.`,
+    `For your security, only a verified account matching ${params.invitedEmail} can accept it.`,
     ``,
     `If you weren't expecting this invitation, you can safely ignore this email.`,
     ``,
@@ -320,7 +321,7 @@ function buildInviteEmailContent(params: {
                 </p>
 
                 <p style="margin:0;font-size:12px;line-height:1.6;color:#8C8C8C;border-top:1px solid #242424;padding-top:18px;">
-                  Sign in using your verified email address (<strong style="color:#CFCFCF;">${safeEmail}</strong>). This invitation expires on <strong style="color:#CFCFCF;">${safeExpiry}</strong>. If you were not expecting this email, you can safely ignore it.
+                  Open this link to create your password (or sign in with your existing account) using <strong style="color:#CFCFCF;">${safeEmail}</strong>. This invitation expires on <strong style="color:#CFCFCF;">${safeExpiry}</strong>. If you were not expecting this email, you can safely ignore it.
                 </p>
               </td>
             </tr>
@@ -484,14 +485,15 @@ export async function handleAdminInviteRequest(
   const expiresAtMs = nowMs + INVITE_TTL_MS;
   const expiresAtIso = new Date(expiresAtMs).toISOString();
 
-  /* Prevent duplicate active admins or duplicate active pending invites */
+  /* Prevent duplicate active admins (case-insensitive) or duplicate active pending invites */
+  let staleInviteRefsToRemove: DocumentReference[] = [];
   try {
-    const existingAdmins = await firestore
-      .collection('admins')
-      .where('email', '==', emailKey)
-      .limit(5)
-      .get();
-    const activeAdmin = existingAdmins.docs.find((d) => d.data()?.active === true);
+    const existingAdminsSnap = await firestore.collection('admins').limit(200).get();
+    const activeAdmin = existingAdminsSnap.docs.find((d) => {
+      const data = d.data();
+      const docEmail = typeof data?.email === 'string' ? data.email.trim().toLowerCase() : '';
+      return docEmail === emailKey && data?.active === true;
+    });
     if (activeAdmin) {
       return {
         statusCode: 409,
@@ -520,7 +522,7 @@ export async function handleAdminInviteRequest(
           payload: {
             ok: false,
             code: 'INVITE_ALREADY_ACCEPTED',
-            message: `The invitation for ${emailKey} has already been accepted.`,
+            message: `The invitation for ${emailKey} has already been accepted. Delete the old record before resending if the administrator was removed.`,
           },
         };
       }
@@ -535,6 +537,10 @@ export async function handleAdminInviteRequest(
             message: `A pending invitation was already sent to ${emailKey} and expires on ${new Date(existingExpiry).toUTCString()}. Delete it before resending.`,
           },
         };
+      }
+
+      if (existingInviteSnap.ref.path !== `adminInvites/${emailKey}`) {
+        staleInviteRefsToRemove.push(existingInviteSnap.ref);
       }
     }
   } catch (err) {
@@ -663,7 +669,7 @@ export async function handleAdminInviteRequest(
     transporter.close();
   }
 
-  /* Email delivery confirmed — now persist hashed invitation and audit log */
+  /* Email delivery confirmed — atomically persist hashed invitation, clean stale legacy docs, and log audit entry */
   try {
     const inviteRef = firestore.doc(`adminInvites/${emailKey}`);
     const existingSnap = await inviteRef.get();
@@ -682,8 +688,10 @@ export async function handleAdminInviteRequest(
       updatedAt: FieldValue.serverTimestamp(),
     };
 
+    const batch = firestore.batch();
     if (existingSnap.exists) {
-      await inviteRef.set(
+      batch.set(
+        inviteRef,
         {
           ...baseData,
           createdAt: existingSnap.data()?.createdAt || FieldValue.serverTimestamp(),
@@ -691,13 +699,20 @@ export async function handleAdminInviteRequest(
         { merge: false }
       );
     } else {
-      await inviteRef.set({
+      batch.set(inviteRef, {
         ...baseData,
         createdAt: FieldValue.serverTimestamp(),
       });
     }
 
-    await firestore.collection('activity_logs').doc().set({
+    for (const staleRef of staleInviteRefsToRemove) {
+      if (staleRef.path !== inviteRef.path) {
+        batch.delete(staleRef);
+      }
+    }
+
+    const logRef = firestore.collection('activity_logs').doc();
+    batch.set(logRef, {
       actorUid: caller.uid,
       actorEmail: caller.email,
       actorRole: caller.role,
@@ -707,6 +722,7 @@ export async function handleAdminInviteRequest(
       summary: `Sent ${formatRoleLabel(role)} invitation email to ${emailKey} (messageId=${emailMessageId}).`,
       timestamp: FieldValue.serverTimestamp(),
     });
+    await batch.commit();
 
     console.info(
       JSON.stringify({
@@ -756,6 +772,284 @@ export async function handleAdminInviteRequest(
         emailMessageId,
         message:
           'Invitation email was sent, but saving the invitation record failed. Please check server logs before resending.',
+      },
+    };
+  }
+}
+
+export async function handleAdminInviteVerifyRequest(
+  rawBody: unknown
+): Promise<{ statusCode: number; payload: Record<string, unknown> }> {
+  const bodyObj =
+    rawBody && typeof rawBody === 'object'
+      ? (rawBody as Record<string, unknown>)
+      : {};
+  const rawInviteToken =
+    typeof bodyObj.token === 'string' ? bodyObj.token.trim() : '';
+  const bodyEmail =
+    typeof bodyObj.email === 'string' ? bodyObj.email.trim().toLowerCase() : '';
+
+  if (!rawInviteToken || rawInviteToken.length < 16 || rawInviteToken.length > 256) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVITE_TOKEN_INVALID',
+        message: 'This invitation link is invalid or incomplete.',
+      },
+    };
+  }
+
+  if (bodyEmail && (!EMAIL_REGEX.test(bodyEmail) || !isSafeInviteDocId(bodyEmail))) {
+    return {
+      statusCode: 400,
+      payload: {
+        ok: false,
+        code: 'INVALID_EMAIL',
+        message: 'This invitation link contains an invalid email address.',
+      },
+    };
+  }
+
+  const init = resolveAdminApp('/api/admin/invite-verify');
+  if (!init.ok) {
+    return {
+      statusCode: init.statusCode,
+      payload: {
+        ok: false,
+        code: init.code,
+        message: init.message,
+      },
+    };
+  }
+
+  const { app, meta } = init;
+  const firestore = getFirestoreForAdmin(app, meta.databaseId);
+  const presentedHash = hashInviteToken(rawInviteToken);
+
+  try {
+    let inviteSnaps;
+    if (bodyEmail) {
+      const refs = await findMatchingInviteRefs(firestore, bodyEmail);
+      inviteSnaps = await Promise.all(refs.map((ref) => ref.get()));
+    } else {
+      const allSnap = await firestore.collection('adminInvites').limit(200).get();
+      inviteSnaps = allSnap.docs;
+    }
+
+    const existingSnaps = inviteSnaps.filter((s) => s.exists);
+    const matchingHashSnap = existingSnaps.find((snap) => {
+      const d = snap.data() || {};
+      const stored = typeof d.tokenHash === 'string' ? d.tokenHash : '';
+      return stored && timingSafeHexEqual(stored, presentedHash);
+    });
+
+    if (!matchingHashSnap) {
+      if (bodyEmail && existingSnaps.length > 0) {
+        const hasAccepted = existingSnaps.some((s) => {
+          const d = s.data() || {};
+          const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+          return st === 'accepted' || Boolean(d.acceptedByUid) || Boolean(d.acceptedAt);
+        });
+        if (hasAccepted) {
+          return {
+            statusCode: 409,
+            payload: {
+              ok: false,
+              code: 'INVITE_ALREADY_ACCEPTED',
+              message: 'This invitation link has already been used. Sign in to the Admin Console with your account.',
+            },
+          };
+        }
+        const hasExpired = existingSnaps.some((s) => {
+          const d = s.data() || {};
+          const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+          return st === 'expired';
+        });
+        if (hasExpired) {
+          return {
+            statusCode: 410,
+            payload: {
+              ok: false,
+              code: 'INVITE_EXPIRED',
+              message: 'This invitation link has expired. Ask the Super Admin to send a fresh invitation.',
+            },
+          };
+        }
+        const hasRevoked = existingSnaps.some((s) => {
+          const d = s.data() || {};
+          const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+          return st === 'revoked' || d.active === false;
+        });
+        if (hasRevoked) {
+          return {
+            statusCode: 403,
+            payload: {
+              ok: false,
+              code: 'INVITE_REVOKED',
+              message: 'This invitation is no longer active. Ask the Super Admin to send a new invitation.',
+            },
+          };
+        }
+        return {
+          statusCode: 403,
+          payload: {
+            ok: false,
+            code: 'INVITE_TOKEN_INVALID',
+            message: 'This invitation link is invalid or has been replaced by a newer invitation.',
+          },
+        };
+      }
+      return {
+        statusCode: 404,
+        payload: {
+          ok: false,
+          code: 'INVITE_NOT_FOUND',
+          message: 'This invitation link is invalid, expired, or has been deleted by the Super Admin.',
+        },
+      };
+    }
+
+    const invite = matchingHashSnap.data() || {};
+    const inviteEmail = (
+      typeof invite.email === 'string' && invite.email.trim()
+        ? invite.email
+        : matchingHashSnap.id
+    )
+      .trim()
+      .toLowerCase();
+
+    if (bodyEmail && bodyEmail !== inviteEmail) {
+      return {
+        statusCode: 403,
+        payload: {
+          ok: false,
+          code: 'INVITE_TOKEN_INVALID',
+          message: 'This invitation link does not match the email address provided.',
+        },
+      };
+    }
+
+    const status = typeof invite.status === 'string' ? invite.status.trim().toLowerCase() : '';
+    if (status === 'accepted' || invite.acceptedByUid || invite.acceptedAt) {
+      return {
+        statusCode: 409,
+        payload: {
+          ok: false,
+          code: 'INVITE_ALREADY_ACCEPTED',
+          message: 'This invitation link has already been used. Sign in to the Admin Console with your account.',
+        },
+      };
+    }
+
+    if (invite.active !== true || status === 'revoked') {
+      return {
+        statusCode: 403,
+        payload: {
+          ok: false,
+          code: 'INVITE_REVOKED',
+          message: 'This invitation is no longer active. Ask the Super Admin to send a new invitation.',
+        },
+      };
+    }
+
+    const nowMs = Date.now();
+    const expiresAtMs = getInviteExpiryMs(invite);
+    if (!expiresAtMs || expiresAtMs <= nowMs) {
+      await matchingHashSnap.ref.update({
+        active: false,
+        status: 'expired',
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      return {
+        statusCode: 410,
+        payload: {
+          ok: false,
+          code: 'INVITE_EXPIRED',
+          message: 'This invitation link has expired. Ask the Super Admin to send a fresh invitation.',
+        },
+      };
+    }
+
+    const inviteRole =
+      invite.role === 'super_admin' || invite.role === 'editor'
+        ? (invite.role as InviteAdminRole)
+        : null;
+    if (!inviteRole) {
+      return {
+        statusCode: 400,
+        payload: {
+          ok: false,
+          code: 'INVALID_ROLE',
+          message: 'This invitation is missing a valid administrator role.',
+        },
+      };
+    }
+
+    /* Check account existence ONLY after the invite token hash has been cryptographically verified */
+    let accountExists: boolean | null = null;
+    let hasPasswordProvider = false;
+    let hasGoogleProvider = false;
+    try {
+      const userRecord = await getAuth(app).getUserByEmail(inviteEmail);
+      accountExists = true;
+      const providers = userRecord.providerData.map((p) => p.providerId);
+      hasPasswordProvider = providers.includes('password');
+      hasGoogleProvider = providers.includes('google.com');
+    } catch (lookupErr) {
+      const errCode =
+        lookupErr && typeof lookupErr === 'object' && 'code' in lookupErr
+          ? String((lookupErr as { code?: unknown }).code || '')
+          : '';
+      if (errCode === 'auth/user-not-found') {
+        accountExists = false;
+      } else {
+        logServerAdminDiagnostic({
+          route: '/api/admin/invite-verify',
+          stage: 'auth_user_lookup',
+          code: 'AUTH_LOOKUP_SKIPPED',
+          error: lookupErr,
+          meta,
+          extra: { recipientDomain: extractEmailDomain(inviteEmail) },
+        });
+      }
+    }
+
+    const displayName = (
+      typeof invite.displayName === 'string' && invite.displayName.trim()
+        ? invite.displayName.trim()
+        : inviteEmail
+    ).slice(0, 120);
+
+    return {
+      statusCode: 200,
+      payload: {
+        ok: true,
+        email: inviteEmail,
+        displayName,
+        role: inviteRole,
+        roleLabel: formatRoleLabel(inviteRole),
+        expiresAtMs,
+        accountExists,
+        hasPasswordProvider,
+        hasGoogleProvider,
+      },
+    };
+  } catch (err) {
+    logServerAdminDiagnostic({
+      route: '/api/admin/invite-verify',
+      stage: 'verify_invite',
+      code: 'INVITE_VERIFY_FAILED',
+      error: err,
+      meta,
+      extra: { recipientDomain: bodyEmail ? extractEmailDomain(bodyEmail) : undefined },
+    });
+    return {
+      statusCode: 500,
+      payload: {
+        ok: false,
+        code: 'INVITE_VERIFY_FAILED',
+        message: 'Unable to verify this invitation link right now. Please try again.',
       },
     };
   }
@@ -846,7 +1140,6 @@ export async function handleAdminInviteAcceptRequest(
 
   const verifiedEmail = (decoded.email || '').trim().toLowerCase();
   if (
-    !decoded.email_verified ||
     !verifiedEmail ||
     !EMAIL_REGEX.test(verifiedEmail) ||
     !isSafeInviteDocId(verifiedEmail)
@@ -855,8 +1148,8 @@ export async function handleAdminInviteAcceptRequest(
       statusCode: 403,
       payload: {
         ok: false,
-        code: 'EMAIL_UNVERIFIED',
-        message: 'Please verify your email address before accepting this invitation.',
+        code: 'EMAIL_INVALID',
+        message: 'Your authenticated account does not have a valid email address.',
       },
     };
   }
@@ -918,6 +1211,7 @@ export async function handleAdminInviteAcceptRequest(
       const inviteSnaps = await Promise.all(readRefs.map((ref) => tx.get(ref)));
       const adminRef = firestore.doc(`admins/${decoded.uid}`);
       const adminSnap = await tx.get(adminRef);
+      const allAdminsSnap = await tx.get(firestore.collection('admins').limit(200));
 
       const existingSnaps = inviteSnaps.filter((s) => s.exists);
       if (existingSnaps.length === 0) {
@@ -1017,6 +1311,21 @@ export async function handleAdminInviteAcceptRequest(
           statusCode: 403,
           code: 'ADMIN_DEACTIVATED',
           message: 'This administrator account has been deactivated and cannot accept an invitation.',
+        };
+      }
+
+      const duplicateAdmin = allAdminsSnap.docs.find((d) => {
+        if (d.id === decoded.uid) return false;
+        const data = d.data() || {};
+        const docEmail = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+        return docEmail === verifiedEmail && data.active === true;
+      });
+      if (duplicateAdmin) {
+        return {
+          ok: false,
+          statusCode: 409,
+          code: 'ADMIN_ALREADY_EXISTS',
+          message: `An active administrator record already exists for ${verifiedEmail}. Sign in with that account instead.`,
         };
       }
 
@@ -1131,11 +1440,17 @@ export async function handleAdminInviteAcceptRequest(
     };
   }
 
-  /* Sync Firebase Auth custom claims so security rules work via claims immediately after token refresh */
+  /* Possession of the emailed single-use token + exact email match proves inbox ownership;
+   * mark emailVerified true (if still false) and sync custom claims without touching password. */
   let claimsSynced = false;
+  let emailVerifiedSynced = Boolean(decoded.email_verified);
   let claimsWarning: string | undefined;
   try {
     const userRecord = await authAdmin.getUser(decoded.uid);
+    if (!userRecord.emailVerified) {
+      await authAdmin.updateUser(decoded.uid, { emailVerified: true });
+      emailVerifiedSynced = true;
+    }
     await authAdmin.setCustomUserClaims(decoded.uid, {
       ...(userRecord.customClaims || {}),
       admin: true,
@@ -1164,6 +1479,7 @@ export async function handleAdminInviteAcceptRequest(
       status: 'accepted',
       recipientDomain: extractEmailDomain(verifiedEmail),
       role: acceptedRole,
+      emailVerifiedSynced,
       claimsSynced,
     })
   );
@@ -1179,6 +1495,7 @@ export async function handleAdminInviteAcceptRequest(
       inviteStatus: 'accepted',
       acceptedByUid: decoded.uid,
       acceptedAtMs,
+      emailVerifiedSynced,
       claimsSynced,
       ...(claimsWarning ? { claimsWarning } : {}),
       message: `Invitation accepted! Your ${formatRoleLabel(acceptedRole)} access is now active.`,
@@ -1313,6 +1630,37 @@ export async function handleAdminInviteDeleteRequest(
           message: `No invitation request was found for ${emailKey}.`,
         },
       };
+    }
+
+    /* Safety guard: never delete an accepted invitation tied to an active administrator */
+    const matchingSnaps = await Promise.all(matchingRefs.map((ref) => ref.get()));
+    const hasAcceptedInvite = matchingSnaps.some((snap) => {
+      const d = snap.data() || {};
+      const st = typeof d.status === 'string' ? d.status.trim().toLowerCase() : '';
+      return st === 'accepted' || Boolean(d.acceptedByUid) || Boolean(d.acceptedAt);
+    });
+    if (hasAcceptedInvite) {
+      const adminsSnap = await firestore.collection('admins').limit(200).get();
+      const acceptedUids = new Set(
+        matchingSnaps
+          .map((snap) => snap.data()?.acceptedByUid)
+          .filter((uid): uid is string => typeof uid === 'string' && uid.length > 0)
+      );
+      const activeAdminExists = adminsSnap.docs.some((d) => {
+        const data = d.data() || {};
+        const docEmail = typeof data.email === 'string' ? data.email.trim().toLowerCase() : '';
+        return data.active === true && (docEmail === emailKey || acceptedUids.has(d.id));
+      });
+      if (activeAdminExists) {
+        return {
+          statusCode: 409,
+          payload: {
+            ok: false,
+            code: 'INVITE_ALREADY_ACCEPTED',
+            message: `Cannot delete the accepted invitation for active administrator ${emailKey}. Manage the administrator account instead.`,
+          },
+        };
+      }
     }
 
     const batch = firestore.batch();

@@ -26,6 +26,7 @@ type AdminAction =
   | 'claims'
   | 'seed'
   | 'invite'
+  | 'invite-verify'
   | 'invite-accept'
   | 'invite-delete';
 
@@ -62,6 +63,12 @@ const ACTION_CONFIG: Record<
     errorCode: 'UNHANDLED_INVITE_ERROR',
     errorMessage:
       'Unexpected server error while sending administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
+  },
+  'invite-verify': {
+    route: '/api/admin/invite-verify',
+    errorCode: 'UNHANDLED_INVITE_VERIFY_ERROR',
+    errorMessage:
+      'Unexpected server error while verifying administrator invitation. Inspect Vercel Function Logs for scope "brand-yatra-admin-api".',
   },
   'invite-accept': {
     route: '/api/admin/invite-accept',
@@ -166,6 +173,11 @@ export default async function handler(
         });
         const { handleAdminInviteRequest } = await import('../src/server/invite.ts');
         result = await handleAdminInviteRequest(authHeader, body, origin);
+        break;
+      }
+      case 'invite-verify': {
+        const { handleAdminInviteVerifyRequest } = await import('../src/server/invite.ts');
+        result = await handleAdminInviteVerifyRequest(body);
         break;
       }
       case 'invite-accept': {

@@ -4,12 +4,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
+  createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -62,6 +64,25 @@ interface AdminVerifyResponse {
   message?: string;
 }
 
+export interface VerifiedInviteInfo {
+  email: string;
+  displayName: string;
+  role: AdminRole;
+  roleLabel: string;
+  expiresAtMs: number;
+  accountExists: boolean | null;
+  hasPasswordProvider: boolean;
+  hasGoogleProvider: boolean;
+}
+
+export interface InviteActionResult {
+  ok: boolean;
+  code?: string;
+  role?: AdminRole;
+  claimsSynced?: boolean;
+  message: string;
+}
+
 export interface CmsContextValue {
   /* Backward-compatible public CMS fields (always populated immediately from defaults) */
   siteConfig: SiteConfigBundle;
@@ -93,10 +114,32 @@ export interface CmsContextValue {
   sendAdminVerificationEmail: () => Promise<void>;
   checkEmailVerificationAndRefresh: () => Promise<boolean>;
   runSuperAdminBootstrap: () => Promise<{ ok: boolean; message: string }>;
-  acceptAdminInvite: (
+  verifyAdminInvite: (
     inviteToken: string,
     invitedEmail?: string
-  ) => Promise<{ ok: boolean; code?: string; message: string }>;
+  ) => Promise<
+    | { ok: true; invite: VerifiedInviteInfo }
+    | { ok: false; code?: string; message: string }
+  >;
+  createAccountAndAcceptInvite: (
+    inviteToken: string,
+    invitedEmail: string,
+    password: string
+  ) => Promise<InviteActionResult>;
+  signInAndAcceptInvite: (
+    inviteToken: string,
+    invitedEmail: string,
+    password: string
+  ) => Promise<InviteActionResult>;
+  signInWithGoogleAndAcceptInvite: (
+    inviteToken: string,
+    invitedEmail: string
+  ) => Promise<InviteActionResult>;
+  acceptAdminInvite: (
+    inviteToken: string,
+    invitedEmail?: string,
+    explicitUser?: User | null
+  ) => Promise<InviteActionResult>;
   refreshAdminSession: () => Promise<void>;
   logout: () => Promise<void>;
 }
@@ -199,6 +242,7 @@ export function CmsProvider({ children }: { children: ReactNode }) {
   const [authDenialCode, setAuthDenialCode] = useState<string | null>(null);
   const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [needsBootstrap, setNeedsBootstrap] = useState(false);
+  const inviteFlowActiveRef = useRef(false);
 
   const refreshPublicContent = useCallback(
     async (options?: { bypassCache?: boolean }) => {
@@ -369,6 +413,9 @@ export function CmsProvider({ children }: { children: ReactNode }) {
 
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      if (inviteFlowActiveRef.current) {
+        return;
+      }
       void verifyUserSession(user);
     });
 
@@ -457,13 +504,88 @@ export function CmsProvider({ children }: { children: ReactNode }) {
     };
   }, [verifyUserSession]);
 
-  const acceptAdminInvite = useCallback(
+  const verifyAdminInvite = useCallback(
     async (
       inviteToken: string,
       invitedEmail?: string
-    ): Promise<{ ok: boolean; code?: string; message: string }> => {
+    ): Promise<
+      | { ok: true; invite: VerifiedInviteInfo }
+      | { ok: false; code?: string; message: string }
+    > => {
+      try {
+        const res = await fetch('/api/admin/invite-verify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: inviteToken.trim(),
+            ...(invitedEmail ? { email: invitedEmail.trim().toLowerCase() } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          code?: string;
+          email?: string;
+          displayName?: string;
+          role?: AdminRole;
+          roleLabel?: string;
+          expiresAtMs?: number;
+          accountExists?: boolean | null;
+          hasPasswordProvider?: boolean;
+          hasGoogleProvider?: boolean;
+          message?: string;
+        } | null;
+
+        if (
+          res.ok &&
+          data?.ok &&
+          data.email &&
+          (data.role === 'super_admin' || data.role === 'editor')
+        ) {
+          return {
+            ok: true,
+            invite: {
+              email: data.email.trim().toLowerCase(),
+              displayName: data.displayName || data.email,
+              role: data.role,
+              roleLabel: data.roleLabel || (data.role === 'super_admin' ? 'Super Admin' : 'Editor'),
+              expiresAtMs: typeof data.expiresAtMs === 'number' ? data.expiresAtMs : 0,
+              accountExists:
+                typeof data.accountExists === 'boolean' ? data.accountExists : null,
+              hasPasswordProvider: Boolean(data.hasPasswordProvider),
+              hasGoogleProvider: Boolean(data.hasGoogleProvider),
+            },
+          };
+        }
+
+        return {
+          ok: false,
+          code: data?.code,
+          message:
+            data?.message ||
+            `Unable to verify this invitation link (HTTP ${res.status}).`,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'INVITE_VERIFY_NETWORK_ERROR',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Network error while verifying this invitation link.',
+        };
+      }
+    },
+    []
+  );
+
+  const acceptAdminInvite = useCallback(
+    async (
+      inviteToken: string,
+      invitedEmail?: string,
+      explicitUser?: User | null
+    ): Promise<InviteActionResult> => {
       const authInstance = requireFirebaseAuth();
-      const user = authInstance.currentUser;
+      const user = explicitUser ?? authInstance.currentUser;
       if (!user) {
         return {
           ok: false,
@@ -479,24 +601,30 @@ export function CmsProvider({ children }: { children: ReactNode }) {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          token: inviteToken,
-          ...(invitedEmail ? { email: invitedEmail } : {}),
+          token: inviteToken.trim(),
+          ...(invitedEmail ? { email: invitedEmail.trim().toLowerCase() } : {}),
         }),
       });
       const data = (await res.json().catch(() => null)) as {
         ok?: boolean;
         code?: string;
+        role?: AdminRole;
         claimsSynced?: boolean;
         claimsWarning?: string;
         message?: string;
       } | null;
 
       if (res.ok && data?.ok) {
-        await verifyUserSession(user, { forceTokenRefresh: true });
+        await user.reload().catch(() => undefined);
+        const refreshedUser = authInstance.currentUser ?? user;
+        setFirebaseUser(refreshedUser);
+        await verifyUserSession(refreshedUser, { forceTokenRefresh: true });
         const baseMessage =
           data.message || 'Invitation accepted. Administrator access is now active.';
         return {
           ok: true,
+          role: data.role,
+          claimsSynced: data.claimsSynced,
           message:
             data.claimsSynced === false && data.claimsWarning
               ? `${baseMessage} ${data.claimsWarning}`
@@ -511,6 +639,95 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       };
     },
     [verifyUserSession]
+  );
+
+  const createAccountAndAcceptInvite = useCallback(
+    async (
+      inviteToken: string,
+      invitedEmail: string,
+      password: string
+    ): Promise<InviteActionResult> => {
+      const authInstance = requireFirebaseAuth();
+      const cleanEmail = invitedEmail.trim().toLowerCase();
+      inviteFlowActiveRef.current = true;
+      try {
+        const credential = await createUserWithEmailAndPassword(
+          authInstance,
+          cleanEmail,
+          password
+        );
+        setFirebaseUser(credential.user);
+        return await acceptAdminInvite(inviteToken, cleanEmail, credential.user);
+      } finally {
+        inviteFlowActiveRef.current = false;
+      }
+    },
+    [acceptAdminInvite]
+  );
+
+  const signInAndAcceptInvite = useCallback(
+    async (
+      inviteToken: string,
+      invitedEmail: string,
+      password: string
+    ): Promise<InviteActionResult> => {
+      const authInstance = requireFirebaseAuth();
+      const cleanEmail = invitedEmail.trim().toLowerCase();
+      inviteFlowActiveRef.current = true;
+      try {
+        const credential = await signInWithEmailAndPassword(
+          authInstance,
+          cleanEmail,
+          password
+        );
+        const signedInEmail = (credential.user.email || '').trim().toLowerCase();
+        if (signedInEmail !== cleanEmail) {
+          await signOut(authInstance);
+          setFirebaseUser(null);
+          clearAdminSession();
+          return {
+            ok: false,
+            code: 'INVITE_EMAIL_MISMATCH',
+            message: `This invitation was sent to ${cleanEmail}, but you signed in as ${signedInEmail}. Please use ${cleanEmail}.`,
+          };
+        }
+        setFirebaseUser(credential.user);
+        return await acceptAdminInvite(inviteToken, cleanEmail, credential.user);
+      } finally {
+        inviteFlowActiveRef.current = false;
+      }
+    },
+    [acceptAdminInvite, clearAdminSession]
+  );
+
+  const signInWithGoogleAndAcceptInvite = useCallback(
+    async (
+      inviteToken: string,
+      invitedEmail: string
+    ): Promise<InviteActionResult> => {
+      const authInstance = requireFirebaseAuth();
+      const cleanEmail = invitedEmail.trim().toLowerCase();
+      inviteFlowActiveRef.current = true;
+      try {
+        const credential = await signInWithPopup(authInstance, googleProvider);
+        const signedInEmail = (credential.user.email || '').trim().toLowerCase();
+        if (signedInEmail !== cleanEmail) {
+          await signOut(authInstance);
+          setFirebaseUser(null);
+          clearAdminSession();
+          return {
+            ok: false,
+            code: 'INVITE_EMAIL_MISMATCH',
+            message: `This invitation was sent to ${cleanEmail}, but you selected ${signedInEmail}. Please sign in with ${cleanEmail}.`,
+          };
+        }
+        setFirebaseUser(credential.user);
+        return await acceptAdminInvite(inviteToken, cleanEmail, credential.user);
+      } finally {
+        inviteFlowActiveRef.current = false;
+      }
+    },
+    [acceptAdminInvite, clearAdminSession]
   );
 
   const refreshAdminSession = useCallback(async () => {
@@ -555,6 +772,10 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
       runSuperAdminBootstrap,
+      verifyAdminInvite,
+      createAccountAndAcceptInvite,
+      signInAndAcceptInvite,
+      signInWithGoogleAndAcceptInvite,
       acceptAdminInvite,
       refreshAdminSession,
       logout,
@@ -585,6 +806,10 @@ export function CmsProvider({ children }: { children: ReactNode }) {
       sendAdminVerificationEmail,
       checkEmailVerificationAndRefresh,
       runSuperAdminBootstrap,
+      verifyAdminInvite,
+      createAccountAndAcceptInvite,
+      signInAndAcceptInvite,
+      signInWithGoogleAndAcceptInvite,
       acceptAdminInvite,
       refreshAdminSession,
       logout,

@@ -29,6 +29,7 @@ import {
   handleAdminInviteAcceptRequest,
   handleAdminInviteDeleteRequest,
   handleAdminInviteRequest,
+  handleAdminInviteVerifyRequest,
 } from './src/server/invite.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -133,6 +134,12 @@ async function createServer() {
       req.body ?? {},
       origin
     );
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/admin/invite-verify', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleAdminInviteVerifyRequest(req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
 
