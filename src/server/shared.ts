@@ -645,6 +645,7 @@ export async function verifyFirebaseBearerToken(
   let uidMismatch = false;
   let firestoreChecked = false;
   let adminDocExists = false;
+  let firestoreLookupCode: 'FIRESTORE_IAM_UNAVAILABLE' | 'FIRESTORE_LOOKUP_FAILED' | null = null;
 
   try {
     const firestore = getFirestoreForAdmin(app, meta.databaseId);
@@ -676,15 +677,12 @@ export async function verifyFirebaseBearerToken(
         adminVerified = false;
         claimsVerified = false;
       }
-    } else if (meta.bootstrapEmail && email === meta.bootstrapEmail) {
-      role = 'super_admin';
-      adminVerified = true;
-      claimsVerified = true;
     }
   } catch (err) {
     const lookupCode = isIamOrCredentialError(err)
       ? 'FIRESTORE_IAM_UNAVAILABLE'
       : 'FIRESTORE_LOOKUP_FAILED';
+    firestoreLookupCode = lookupCode;
     logServerAdminDiagnostic({
       route: '/api/admin/verify',
       stage: 'firestore_admin_lookup',
@@ -696,11 +694,7 @@ export async function verifyFirebaseBearerToken(
         hasCustomClaim: Boolean(claimRole),
       },
     });
-    if (meta.bootstrapEmail && email === meta.bootstrapEmail) {
-      role = 'super_admin';
-      adminVerified = true;
-      claimsVerified = true;
-    }
+    /* Strict security: Firestore permission/IAM errors never grant admin access */
   }
 
   if (uidMismatch) {
@@ -776,14 +770,57 @@ export async function verifyFirebaseBearerToken(
   }
 
   if (!adminVerified) {
+    if (!firestoreChecked && firestoreLookupCode === 'FIRESTORE_IAM_UNAVAILABLE') {
+      return {
+        statusCode: 503,
+        payload: {
+          ok: false,
+          code: 'FIRESTORE_IAM_UNAVAILABLE',
+          uid: decoded.uid,
+          email,
+          emailVerified: true,
+          claimsVerified: false,
+          adminVerified: false,
+          needsBootstrap: false,
+          credentialMode,
+          projectId: meta.projectId,
+          databaseId: meta.databaseId,
+          message:
+            'Server Firebase Admin SDK lacks Firestore permissions. Configure a valid FIREBASE_SERVICE_ACCOUNT_KEY with Cloud Datastore User and Firebase Authentication Admin roles.',
+        },
+      };
+    }
+
     const hasBootstrapEmailConfigured = Boolean(meta.bootstrapEmail);
-    const isBootstrapCandidate =
+    const emailMatchesBootstrap =
       hasBootstrapEmailConfigured && email === meta.bootstrapEmail;
+
+    let otherActiveSuperAdminExists = false;
+    if (emailMatchesBootstrap && firestoreChecked) {
+      try {
+        const firestore = getFirestoreForAdmin(app, meta.databaseId);
+        const existingSupers = await firestore
+          .collection('admins')
+          .where('role', '==', 'super_admin')
+          .limit(10)
+          .get();
+        otherActiveSuperAdminExists = existingSupers.docs.some(
+          (d) => d.id !== decoded.uid && d.data()?.active === true
+        );
+      } catch {
+        otherActiveSuperAdminExists = false;
+      }
+    }
+
+    const isBootstrapCandidate =
+      emailMatchesBootstrap && firestoreChecked && !otherActiveSuperAdminExists;
     const denialCode = isBootstrapCandidate
       ? 'BOOTSTRAP_REQUIRED'
-      : firestoreChecked
-        ? 'ADMIN_NOT_AUTHORIZED'
-        : 'ADMIN_CLAIMS_MISSING';
+      : otherActiveSuperAdminExists
+        ? 'SUPER_ADMIN_EXISTS'
+        : firestoreChecked
+          ? 'ADMIN_NOT_AUTHORIZED'
+          : 'ADMIN_CLAIMS_MISSING';
     logServerAdminDiagnostic({
       route: '/api/admin/verify',
       stage: 'admin_authorization_check',
@@ -796,7 +833,8 @@ export async function verifyFirebaseBearerToken(
         adminDocExists,
         hasCustomClaim: Boolean(claimRole),
         hasBootstrapEmailConfigured,
-        emailMatchesBootstrap: isBootstrapCandidate,
+        emailMatchesBootstrap,
+        otherActiveSuperAdminExists,
       },
     });
     return {
@@ -814,10 +852,12 @@ export async function verifyFirebaseBearerToken(
         projectId: meta.projectId,
         databaseId: meta.databaseId,
         message: isBootstrapCandidate
-          ? `Super admin custom claims have not been assigned yet. Run server-side bootstrap to activate ${email}.`
-          : firestoreChecked
-            ? 'Signed-in user does not have an active administrator profile or custom claims.'
-            : 'Administrator custom claims are missing on this token. Ask a Super Admin to authorize and sync your role.',
+          ? `Super admin account is ready to activate. Click "Activate Super Admin Account" to initialize ${email}.`
+          : otherActiveSuperAdminExists
+            ? 'An active Super Administrator already exists. Ask that Super Admin to invite your account from Admin Users & Roles.'
+            : firestoreChecked
+              ? 'Signed-in user does not have an active administrator profile or custom claims.'
+              : 'Administrator custom claims are missing on this token. Ask a Super Admin to authorize and sync your role.',
       },
     };
   }
@@ -1058,16 +1098,67 @@ export async function bootstrapSuperAdmin(
     const authAdmin = getAuth(app);
     const firestore = getFirestoreForAdmin(app, meta.databaseId);
 
-    const existingSuperAdmins = await firestore
-      .collection('admins')
-      .where('role', '==', 'super_admin')
-      .limit(10)
-      .get();
+    const userRecord = await authAdmin.getUser(decoded.uid);
+    const displayName = (
+      userRecord.displayName ||
+      (typeof decoded.name === 'string' ? decoded.name : '') ||
+      'Brand Yatra Super Admin'
+    ).slice(0, 120);
 
-    const conflictingActiveSuperAdmin = existingSuperAdmins.docs.find(
-      (d) => d.id !== decoded.uid && d.data()?.active === true
-    );
-    if (conflictingActiveSuperAdmin) {
+    stage = 'bootstrap_firestore_transaction';
+    const superAdminConflict = await firestore.runTransaction(async (tx) => {
+      const superQuery = firestore
+        .collection('admins')
+        .where('role', '==', 'super_admin')
+        .limit(10);
+      const existingSuperAdmins = await tx.get(superQuery);
+      const conflicting = existingSuperAdmins.docs.find(
+        (d) => d.id !== decoded.uid && d.data()?.active === true
+      );
+      if (conflicting) {
+        return true;
+      }
+
+      const adminRef = firestore.doc(`admins/${decoded.uid}`);
+      const adminSnap = await tx.get(adminRef);
+      if (adminSnap.exists) {
+        tx.update(adminRef, {
+          email,
+          displayName,
+          role: 'super_admin',
+          active: true,
+          addedBy: 'server_bootstrap',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      } else {
+        tx.set(adminRef, {
+          uid: decoded.uid,
+          email,
+          displayName,
+          role: 'super_admin',
+          active: true,
+          addedBy: 'server_bootstrap',
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      const logRef = firestore.collection('activity_logs').doc();
+      tx.set(logRef, {
+        actorUid: decoded.uid,
+        actorEmail: email,
+        actorRole: 'super_admin',
+        action: 'activate',
+        entityType: 'admin',
+        entityId: decoded.uid,
+        summary: `One-time server bootstrap activated super_admin for ${email}.`,
+        timestamp: FieldValue.serverTimestamp(),
+      });
+
+      return false;
+    });
+
+    if (superAdminConflict) {
       return {
         statusCode: 409,
         payload: {
@@ -1080,44 +1171,12 @@ export async function bootstrapSuperAdmin(
     }
 
     stage = 'set_custom_claims';
-    const userRecord = await authAdmin.getUser(decoded.uid);
     const nextClaims = {
       ...(userRecord.customClaims || {}),
       admin: true,
       role: 'super_admin',
     };
     await authAdmin.setCustomUserClaims(decoded.uid, nextClaims);
-
-    stage = 'write_admin_record';
-    const adminRef = firestore.doc(`admins/${decoded.uid}`);
-    const adminSnap = await adminRef.get();
-    const displayName = (
-      userRecord.displayName ||
-      (typeof decoded.name === 'string' ? decoded.name : '') ||
-      'Brand Yatra Super Admin'
-    ).slice(0, 120);
-
-    if (adminSnap.exists) {
-      await adminRef.update({
-        email,
-        displayName,
-        role: 'super_admin',
-        active: true,
-        addedBy: 'server_bootstrap',
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    } else {
-      await adminRef.set({
-        uid: decoded.uid,
-        email,
-        displayName,
-        role: 'super_admin',
-        active: true,
-        addedBy: 'server_bootstrap',
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
 
     return {
       statusCode: 200,
