@@ -1,14 +1,16 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { AlertTriangle, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { AlertTriangle, KeyRound, RefreshCw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import {
   listAdminInvites,
   listAdmins,
+  logActivity,
   subscribeAdminInvites,
   subscribeAdmins,
   updateAdminUser,
   type CmsActor,
 } from '../../cms/repository';
 import type { AdminInviteRecord, AdminRole, AdminUserRecord } from '../../cms/types';
+import { useCms } from '../../context/CmsContext';
 import { auth } from '../../lib/firebase';
 import {
   AdminButton,
@@ -39,6 +41,7 @@ type AdminDirectoryRow =
       email: string;
       role: AdminRole;
       status: AdminDirectoryStatus;
+      acceptedAtMs?: number;
       updatedAtMs: number;
       admin: AdminUserRecord;
     }
@@ -72,6 +75,7 @@ export function AdminUsersManager({
 }) {
   const { t } = useAdminTheme();
   const { pushToast } = useToast();
+  const { sendAdminPasswordReset } = useCms();
 
   const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
   const [invites, setInvites] = useState<AdminInviteRecord[]>([]);
@@ -92,6 +96,8 @@ export function AdminUsersManager({
 
   const [editing, setEditing] = useState<AdminUserRecord | null>(null);
   const [syncingUid, setSyncingUid] = useState<string | null>(null);
+  const [resettingAdmin, setResettingAdmin] = useState<AdminUserRecord | null>(null);
+  const [sendingReset, setSendingReset] = useState(false);
   const [deletingInvite, setDeletingInvite] = useState<AdminInviteRecord | null>(null);
   const [deleting, setDeleting] = useState(false);
 
@@ -207,7 +213,28 @@ export function AdminUsersManager({
       }
     }
 
+    /* Map accepted timestamps from adminInvites by UID and normalized email so admin rows preserve acceptance date */
+    const acceptedAtByUid = new Map<string, number>();
+    const acceptedAtByEmail = new Map<string, number>();
+    for (const invite of invites) {
+      const acceptedMs = invite.acceptedAtMs || 0;
+      if (acceptedMs <= 0) continue;
+      if (invite.acceptedByUid) {
+        const prev = acceptedAtByUid.get(invite.acceptedByUid) || 0;
+        if (acceptedMs > prev) acceptedAtByUid.set(invite.acceptedByUid, acceptedMs);
+      }
+      const normEmail = (invite.email || '').trim().toLowerCase();
+      if (normEmail) {
+        const prev = acceptedAtByEmail.get(normEmail) || 0;
+        if (acceptedMs > prev) acceptedAtByEmail.set(normEmail, acceptedMs);
+      }
+    }
+
     for (const admin of bestAdminByKey.values()) {
+      const normEmail = (admin.email || '').trim().toLowerCase();
+      const acceptedAtMs =
+        (admin.uid ? acceptedAtByUid.get(admin.uid) : undefined) ||
+        (normEmail ? acceptedAtByEmail.get(normEmail) : undefined);
       combined.push({
         kind: 'admin',
         key: `admin:${admin.uid}`,
@@ -215,6 +242,7 @@ export function AdminUsersManager({
         email: admin.email,
         role: admin.role,
         status: admin.active ? 'Active' : 'Deactivated',
+        acceptedAtMs,
         updatedAtMs: admin.updatedAtMs || admin.createdAtMs || 0,
         admin,
       });
@@ -453,6 +481,43 @@ export function AdminUsersManager({
     }
   };
 
+  const handleSendPasswordReset = async () => {
+    if (!resettingAdmin) return;
+    const targetEmail = resettingAdmin.email.trim().toLowerCase();
+    setSendingReset(true);
+    try {
+      await sendAdminPasswordReset(targetEmail);
+      try {
+        await logActivity(stableActor, {
+          action: 'update',
+          entityType: 'admin',
+          entityId: resettingAdmin.uid,
+          summary: `Sent Firebase password reset email to ${targetEmail}.`,
+        });
+      } catch {
+        /* Do not fail reset feedback if non-critical audit log write encounters a transient issue */
+      }
+      pushToast(`Password reset email sent to ${targetEmail}.`, 'success');
+      setResettingAdmin(null);
+    } catch (err) {
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+          ? err.code
+          : '';
+      const msg =
+        code === 'auth/too-many-requests'
+          ? 'Too many reset requests. Please wait a few minutes before trying again.'
+          : code === 'auth/operation-not-allowed'
+            ? 'Email/Password sign-in is disabled in Firebase Authentication settings.'
+            : code === 'auth/user-not-found'
+              ? `No Firebase Authentication account was found for ${targetEmail}.`
+              : extractErrorMessage(err, 'Unable to send password reset email.');
+      pushToast(msg, 'error');
+    } finally {
+      setSendingReset(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <SectionHeader
@@ -496,6 +561,7 @@ export function AdminUsersManager({
                 <th className="py-3 px-5 font-medium">Administrator</th>
                 <th className="py-3 px-4 font-medium">Role</th>
                 <th className="py-3 px-4 font-medium">Status</th>
+                <th className="py-3 px-4 font-medium">Accepted</th>
                 <th className="py-3 px-4 font-medium">Updated</th>
                 <th className="py-3 px-5 font-medium text-right">Actions</th>
               </tr>
@@ -512,11 +578,28 @@ export function AdminUsersManager({
                     <StatusLabel status={row.status} />
                   </td>
                   <td className={`py-3 px-4 text-xs tabular-nums ${t.textSubtle}`}>
+                    {row.kind === 'admin' && row.acceptedAtMs
+                      ? formatAdminDate(row.acceptedAtMs)
+                      : '—'}
+                  </td>
+                  <td className={`py-3 px-4 text-xs tabular-nums ${t.textSubtle}`}>
                     {formatAdminDate(row.updatedAtMs)}
                   </td>
                   <td className="py-3 px-5 text-right whitespace-nowrap">
                     {row.kind === 'admin' ? (
                       <div className="inline-flex items-center gap-1.5">
+                        {row.admin.active && (
+                          <AdminButton
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => setResettingAdmin(row.admin)}
+                            disabled={sendingReset && resettingAdmin?.uid === row.admin.uid}
+                            title={`Send password reset email to ${row.email}`}
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            Reset Password
+                          </AdminButton>
+                        )}
                         <AdminButton
                           size="sm"
                           variant="secondary"
@@ -685,6 +768,22 @@ export function AdminUsersManager({
           </div>
         )}
       </Modal>
+
+      <ConfirmDialog
+        open={Boolean(resettingAdmin)}
+        title="Send Password Reset Email"
+        message={
+          resettingAdmin
+            ? `Send a secure Firebase Authentication password reset link to ${resettingAdmin.email}? For security, administrator passwords are never stored or visible in the Admin Console.`
+            : ''
+        }
+        confirmLabel="Send Reset Email"
+        busy={sendingReset}
+        onConfirm={handleSendPasswordReset}
+        onCancel={() => {
+          if (!sendingReset) setResettingAdmin(null);
+        }}
+      />
 
       <ConfirmDialog
         open={Boolean(deletingInvite)}

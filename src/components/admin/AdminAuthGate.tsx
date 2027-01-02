@@ -878,6 +878,12 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
                 />
               </Field>
 
+              {resetMode && (
+                <p className="text-xs text-[#A3A3A3] leading-relaxed">
+                  Enter your administrator email address to receive a secure Firebase password reset link. Passwords are never stored or shown in the Admin Console.
+                </p>
+              )}
+
               {!resetMode && (
                 <Field label="Password" required>
                   <TextInput
@@ -940,6 +946,7 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
                   type="button"
                   onClick={() => {
                     setResetMode((prev) => !prev);
+                    setPassword('');
                     setLocalError(null);
                     setResetSent(false);
                   }}
