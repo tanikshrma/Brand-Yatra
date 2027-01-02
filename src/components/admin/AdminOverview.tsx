@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowUpRight,
+  Database,
   FolderKanban,
   FileText,
   Inbox,
+  Loader2,
   RefreshCw,
   Users,
   Wrench,
   FileEdit,
 } from 'lucide-react';
 import {
+  clearPublicCmsCache,
   listAllArticles,
   listAllClients,
   listAllProjects,
@@ -18,6 +21,8 @@ import {
   listRecentActivityLogs,
   type CmsActor,
 } from '../../cms/repository';
+import { auth } from '../../lib/firebase';
+import { useCms } from '../../context/CmsContext';
 import type {
   ActivityLogRecord,
   CmsArticleRecord,
@@ -36,6 +41,7 @@ import {
   extractErrorMessage,
   formatAdminDateTime,
   useAdminTheme,
+  useToast,
 } from './ui';
 
 interface OverviewProps {
@@ -46,7 +52,10 @@ interface OverviewProps {
 
 export function AdminOverview({ actor, isSuperAdmin, onNavigateTab }: OverviewProps) {
   const { t } = useAdminTheme();
+  const { pushToast } = useToast();
+  const { refreshPublicContent } = useCms();
   const [loading, setLoading] = useState(true);
+  const [importing, setImporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [projects, setProjects] = useState<CmsProjectRecord[]>([]);
   const [services, setServices] = useState<CmsServiceRecord[]>([]);
@@ -83,6 +92,58 @@ export function AdminOverview({ actor, isSuperAdmin, onNavigateTab }: OverviewPr
   useEffect(() => {
     void load();
   }, [load]);
+
+  const handleImportWebsiteData = useCallback(async () => {
+    if (!isSuperAdmin || importing) return;
+    setImporting(true);
+    setError(null);
+    try {
+      const token = await auth?.currentUser?.getIdToken(true);
+      if (!token) {
+        throw new Error('Your admin session expired. Please sign in again.');
+      }
+      const response = await fetch('/api/admin/seed', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ dryRun: false }),
+      });
+      const result = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        created?: string[];
+        skipped?: string[];
+        errors?: Array<{ path: string; message: string }>;
+      };
+      if (!response.ok || !result.ok) {
+        const firstErr = result.errors?.[0];
+        const msg = firstErr
+          ? `Imported ${result.created?.length ?? 0} records, but ${result.errors?.length ?? 0} failed (e.g. ${firstErr.path}: ${firstErr.message}).`
+          : result.message || `Import failed (HTTP ${response.status}).`;
+        throw new Error(msg);
+      }
+      clearPublicCmsCache();
+      await load();
+      await refreshPublicContent({ bypassCache: true });
+      pushToast(
+        `Imported ${result.created?.length ?? 0} live website records into Firestore (${result.skipped?.length ?? 0} already existed).`,
+        'success'
+      );
+    } catch (err) {
+      const msg = extractErrorMessage(err, 'Unable to import website data into Firestore.');
+      setError(msg);
+      pushToast(msg, 'error');
+    } finally {
+      setImporting(false);
+    }
+  }, [importing, isSuperAdmin, load, pushToast, refreshPublicContent]);
+
+  const needsSeedImport =
+    isSuperAdmin &&
+    !loading &&
+    (projects.length === 0 || services.length === 0 || articles.length === 0 || clients.length === 0);
 
   const publishedServices = services.filter((s) => s.status === 'published').length;
   const publishedArticles = articles.filter((a) => a.status === 'published').length;
@@ -153,6 +214,36 @@ export function AdminOverview({ actor, isSuperAdmin, onNavigateTab }: OverviewPr
       />
 
       {error && <AdminErrorState message={error} onRetry={load} />}
+
+      {needsSeedImport && (
+        <section
+          className={`flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 border border-[#F8C311]/40 ${
+            t.isDark ? 'bg-[#19160A]' : 'bg-[#FFFBEF]'
+          }`}
+        >
+          <div className="space-y-1 max-w-2xl">
+            <div className="flex items-center gap-2 text-[#F8C311]">
+              <Database className="w-4 h-4 shrink-0" />
+              <h3 className={`text-sm font-semibold ${t.text}`}>Import Live Website Data</h3>
+            </div>
+            <p className={`text-xs leading-relaxed ${t.textMuted}`}>
+              Your connected Firestore database is missing some website content, so the dashboard shows 0 while the public site displays built-in defaults. Import the real Brand Yatra records (7 site settings, 6 pages, 12 services, 11 projects, 11 articles, and 15 clients). Existing documents are never overwritten.
+            </p>
+          </div>
+          <AdminButton
+            variant="primary"
+            onClick={handleImportWebsiteData}
+            disabled={importing}
+          >
+            {importing ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Database className="w-4 h-4" />
+            )}
+            {importing ? 'Importing Data…' : 'Import Website Data'}
+          </AdminButton>
+        </section>
+      )}
 
       {loading ? (
         <div className="space-y-6">

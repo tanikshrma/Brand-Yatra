@@ -23,6 +23,7 @@ import {
   handleMediaVisibilityRequest,
 } from './src/server/cloudinary.ts';
 import { handleScheduledPublishCron } from './src/server/cron.ts';
+import { handleAdminSeedRequest } from './src/server/seed.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -104,6 +105,12 @@ async function createServer() {
   app.all('/api/admin/claims', async (req: Request, res: Response) => {
     if (rejectNonPost(req, res)) return;
     const result = await syncAdminClaims(req.headers.authorization, req.body ?? {});
+    res.status(result.statusCode).json(result.payload);
+  });
+
+  app.all('/api/admin/seed', async (req: Request, res: Response) => {
+    if (rejectNonPost(req, res)) return;
+    const result = await handleAdminSeedRequest(req.headers.authorization, req.body ?? {});
     res.status(result.statusCode).json(result.payload);
   });
 
