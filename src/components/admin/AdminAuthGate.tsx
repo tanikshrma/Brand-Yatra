@@ -13,6 +13,59 @@ import { isFirebaseConfigured, missingFirebaseEnvVars } from '../../lib/firebase
 import { BrandLogo } from '../ui/BrandLogo';
 import { AdminButton, Field, TextInput, useToast } from './ui';
 
+function formatAdminAuthError(err: unknown, fallback: string): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err && typeof err.code === 'string'
+      ? err.code
+      : '';
+  const rawMessage = err instanceof Error ? err.message : '';
+  const extractedCode =
+    code || (rawMessage.match(/\((auth\/[a-z0-9-]+)\)/i)?.[1] ?? '').toLowerCase();
+
+  switch (extractedCode) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email address or password. Please check your credentials and try again.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/missing-password':
+      return 'Please enter your password to continue.';
+    case 'auth/user-disabled':
+      return 'This administrator account has been disabled. Please contact the Super Admin.';
+    case 'auth/too-many-requests':
+      return 'Too many unsuccessful sign-in attempts. Please wait a few minutes or reset your password.';
+    case 'auth/network-request-failed':
+      return 'Network connection error. Please check your internet connection and try again.';
+    case 'auth/popup-closed-by-user':
+      return 'Google sign-in was cancelled before completion. Please try again.';
+    case 'auth/cancelled-popup-request':
+      return 'Another sign-in window is already open. Please finish or close it first.';
+    case 'auth/popup-blocked':
+      return 'Sign-in pop-up was blocked by your browser. Please allow pop-ups for this site and try again.';
+    case 'auth/unauthorized-domain':
+      return 'This domain is not authorized for sign-in. Add it to Firebase Authentication Authorized Domains.';
+    case 'auth/operation-not-allowed':
+      return 'This sign-in method is currently disabled in Firebase Authentication settings.';
+    case 'auth/account-exists-with-different-credential':
+      return 'An account already exists with this email using a different sign-in method.';
+    case 'auth/requires-recent-login':
+      return 'For security reasons, please sign out and sign in again to continue.';
+    case 'auth/expired-action-code':
+    case 'auth/invalid-action-code':
+      return 'This link has expired or is invalid. Please request a new one.';
+    case 'auth/internal-error':
+      return 'Authentication service is temporarily unavailable. Please try again in a moment.';
+    default:
+      break;
+  }
+
+  if (!rawMessage || /^Firebase:\s*Error\s*\(/i.test(rawMessage)) {
+    return fallback;
+  }
+  return rawMessage.replace(/^Firebase:\s*/i, '').trim() || fallback;
+}
+
 export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }) {
   const {
     firebaseUser,
@@ -53,7 +106,14 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
         await loginWithEmail(email, password);
       }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Sign-in failed.');
+      setLocalError(
+        formatAdminAuthError(
+          err,
+          resetMode
+            ? 'Unable to send password reset email. Please try again.'
+            : 'Unable to sign in. Please verify your email and password.'
+        )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -65,7 +125,7 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
     try {
       await loginWithGoogle();
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Google sign-in failed.');
+      setLocalError(formatAdminAuthError(err, 'Google sign-in could not be completed. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -73,11 +133,12 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
 
   const handleResendVerification = async () => {
     setSubmitting(true);
+    setLocalError(null);
     try {
       await sendAdminVerificationEmail();
       pushToast('Verification email sent. Check your inbox and spam folder.', 'success');
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Could not send verification email.');
+      setLocalError(formatAdminAuthError(err, 'Unable to send verification email. Please try again shortly.'));
     } finally {
       setSubmitting(false);
     }
@@ -85,13 +146,14 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
 
   const handleCheckVerification = async () => {
     setSubmitting(true);
+    setLocalError(null);
     try {
       const verified = await checkEmailVerificationAndRefresh();
       if (!verified) {
         pushToast('Email is still unverified. Click the link in your inbox first.', 'info');
       }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Verification check failed.');
+      setLocalError(formatAdminAuthError(err, 'Unable to verify email status. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -105,10 +167,10 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
       if (res.ok) {
         pushToast(res.message, 'success');
       } else {
-        setLocalError(res.message);
+        setLocalError(formatAdminAuthError(new Error(res.message), 'Unable to activate Super Admin account.'));
       }
     } catch (err) {
-      setLocalError(err instanceof Error ? err.message : 'Bootstrap request failed.');
+      setLocalError(formatAdminAuthError(err, 'Unable to activate Super Admin account. Please try again.'));
     } finally {
       setSubmitting(false);
     }
@@ -184,16 +246,40 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
             </div>
           ) : firebaseUser && authDenialReason ? (
             <div className="mt-6 space-y-4">
-              <div className="p-4 border border-[#DC2626]/50 bg-[#DC2626]/10 space-y-2">
-                <div className="flex items-center gap-2 text-sm font-medium text-[#F87171]">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
+              <div
+                className={`p-4 border space-y-2 ${
+                  authDenialCode === 'BOOTSTRAP_REQUIRED'
+                    ? 'border-[#F8C311]/40 bg-[#F8C311]/10'
+                    : 'border-[#DC2626]/50 bg-[#DC2626]/10'
+                }`}
+              >
+                <div
+                  className={`flex items-center gap-2 text-sm font-medium ${
+                    authDenialCode === 'BOOTSTRAP_REQUIRED'
+                      ? 'text-[#F8C311]'
+                      : 'text-[#F87171]'
+                  }`}
+                >
+                  {authDenialCode === 'BOOTSTRAP_REQUIRED' ? (
+                    <ShieldCheck className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  )}
                   {authDenialCode === 'TOKEN_EXPIRED'
                     ? 'Session Expired'
                     : authDenialCode === 'BOOTSTRAP_REQUIRED'
                       ? 'Initial Super Admin Setup'
                       : 'Administrator Access Denied'}
                 </div>
-                <p className="text-xs text-[#FECACA] leading-relaxed">{authDenialReason}</p>
+                <p
+                  className={`text-xs leading-relaxed ${
+                    authDenialCode === 'BOOTSTRAP_REQUIRED'
+                      ? 'text-[#E5E5E5]'
+                      : 'text-[#FECACA]'
+                  }`}
+                >
+                  {authDenialReason}
+                </p>
                 <p className="text-[11px] text-[#A3A3A3] pt-1 font-mono break-all">
                   Account: {firebaseUser.email} ({firebaseUser.uid})
                 </p>
@@ -243,8 +329,12 @@ export function AdminAuthGate({ onNavigateHome }: { onNavigateHome: () => void }
               )}
 
               {localError && (
-                <div className="p-3 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5]">
-                  {localError}
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 p-3.5 border border-[#DC2626]/40 bg-[#DC2626]/10 text-xs text-[#FCA5A5] leading-relaxed"
+                >
+                  <AlertTriangle className="w-4 h-4 text-[#F87171] shrink-0 mt-0.5" />
+                  <span>{localError}</span>
                 </div>
               )}
 
